@@ -1,5 +1,9 @@
 # KTB Excel RTD Monitor
 
+## 자동 지표물 롤오버
+
+[자동 갱신 및 BenchmarkRTD 최초 1회 연결](docs/BENCHMARK_AUTO_ROLL.md). 지표 별칭의 실제 종목/ISIN이 변경되면 두 번 연속 검증 후 새 버전의 호가로 헤지 BPV와 계약수 재계산. 자동 mode 기본 launcher: 현물_BPV_시작.bat. 원천 정보 미확인 시 자동 지표 차단.
+
 ## 지표물 · 커브 위험 · 수동 주문 티켓
 
 [지표물/커브 헤지 명세와 RTD 연결](docs/BENCHMARK_CURVE_HEDGE.md). 2Y/3Y/5Y/10Y 지표물도 독립 BPV 헤지 대상으로 지원. 구간별 BPV proxy 및 3Y/10Y 조합, 커브 단차/선도차 계산. 실제 주문 전송 없음.
