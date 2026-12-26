@@ -1,0 +1,19 @@
+{
+  "contracts": {
+    "KTB3F2703": {"tenor": "3y", "listed": "2026-09-16", "fixing_date": "2027-03-16", "settlement_date": "2027-03-17", "bonds": ["26-5","25-10","26-9"]},
+    "KTB10F2703": {"tenor": "10y", "listed": "2026-09-16", "fixing_date": "2027-03-16", "settlement_date": "2027-03-17", "bonds": ["26-6","25-11"]},
+    "KTB3F2706": {"tenor": "3y", "listed": "2026-12-16", "fixing_date": "2027-06-15", "settlement_date": "2027-06-16", "bonds": ["26-12","26-5","26-9"]},
+    "KTB10F2706": {"tenor": "10y", "listed": "2026-12-16", "fixing_date": "2027-06-15", "settlement_date": "2027-06-16", "bonds": ["26-13","26-6"]}
+  },
+  "bonds": {
+    "26-5": {"name":"국고03500-2906","coupon_pct":3.5,"maturity":"2029-06-10"},
+    "25-10": {"name":"국고02750-2812","coupon_pct":2.75,"maturity":"2028-12-10"},
+    "26-9": {"name":"국고04125-3109","coupon_pct":4.125,"maturity":"2031-09-10"},
+    "26-6": {"name":"국고04250-3606","coupon_pct":4.25,"maturity":"2036-06-10"},
+    "25-11": {"name":"국고03250-3512","coupon_pct":3.25,"maturity":"2035-12-10"},
+    "26-12": {"name":"국고03625-2912","coupon_pct":3.625,"maturity":"2029-12-10"},
+    "26-13": {"name":"국고03875-3612","coupon_pct":3.875,"maturity":"2036-12-10"}
+  },
+  "sources":["https://www.hankyung.com/article/2026091560646","https://www.seoulfn.com/news/articleView.html?idxno=645857","https://global.krx.co.kr/contents/GLB/02/0201/0201040501/GLB0201040501.jsp"],
+  "note":"Public designation reports. Maturity day and regular third-Tuesday / next-day dates must be confirmed against official issue/holiday calendar before execution; coupon schedule assumes unadjusted regular semiannual dates."
+}
