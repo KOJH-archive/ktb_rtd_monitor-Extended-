@@ -106,6 +106,7 @@ class _RuleState:
     armed: bool = True
     candidate_since: datetime | None = None
     last_trigger: datetime | None = None
+    last_observed: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -119,8 +120,9 @@ class AlertEvent:
 class AlertEngine:
     """Transition alerts with confirmation, hysteresis and cooldown."""
 
-    def __init__(self, rules: tuple[AlertRule, ...]) -> None:
+    def __init__(self, rules: tuple[AlertRule, ...], max_gap_seconds=10) -> None:
         self.rules = rules
+        self.max_gap_seconds=max_gap_seconds
         self.states = {rule.name: _RuleState() for rule in rules}
 
     @staticmethod
@@ -146,6 +148,9 @@ class AlertEngine:
             if not rule.enabled:
                 continue
             state = self.states[rule.name]
+            if state.last_observed is not None and not 0<(timestamp-state.last_observed).total_seconds()<=self.max_gap_seconds:
+                state.candidate_since=None
+            state.last_observed=timestamp
             if rule.metric not in metrics:
                 state.candidate_since = None
                 continue
@@ -377,3 +382,4 @@ class ForeignFlowTracker:
         return {"contract": self.contract, "buy": self.buy.summary(self.settings.price_bin_points),
                 "sell": self.sell.summary(self.settings.price_bin_points), "resets": self.resets,
                 "windows": windows}
+
