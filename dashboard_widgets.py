@@ -200,7 +200,18 @@ def build_dashboard(view):
     view.cost = row_label(detail, "비용필터: 대기", size=9)
     view.basis = row_label(detail, "수동 적정가: 미설정", size=9)
 
-    arb = panel(basis_page, "결제 바스켓 · RP 현선물 모델", "실행 가능 호가·계약월·원천시각·만기 자금조달 필요")
+    single = panel(basis_page, "개별 채권 × 선물 BPV 헤지", "현물 액면 기준 · 종목별 독립 계산 · RP/나머지 바스켓 불필요")
+    single.pack(fill="x", pady=(0, 8))
+    controls = tk.Frame(single, bg=PANEL)
+    controls.pack(fill="x")
+    text(controls, "현물 액면 (억원)", 10).pack(side="left")
+    view.hedge_face_eok = tk.StringVar(master=view, value="1")
+    ttk.Entry(controls, textvariable=view.hedge_face_eok, width=10).pack(side="left", padx=8)
+    view.single_hedge = row_label(single, "개별 현물 및 선물 호가 대기", size=10)
+    row_label(single, "현물 매수 → 선물 매도 (역거래는 반대). 정수 계약수는 절대 잔여 BPV 최소화. "
+              "평행 금리변동 가정이며 커브/베이시스·RP 위험은 남습니다.", size=9, color=MUTED)
+
+    arb = panel(basis_page, "결제 바스켓 · RP 적정가 참고", "전체 바스켓 동시 거래 가정의 모형 비교 — 개별 채권 거래 신호 아님")
     arb.pack(fill="x")
     view.basket_basis = row_label(arb, "바스켓/RP 데이터 미연결", size=11)
     row_label(arb, "모델 환산 괴리 및 1차 델타 헤지 액면입니다. 확정 차익/자동 주문 아님.\n"
