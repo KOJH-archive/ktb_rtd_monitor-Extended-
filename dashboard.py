@@ -16,6 +16,9 @@ from curve_context import CashCurveTracker
 from cash_risk import load_cash_days, target_packages
 from basis_engine import evaluate, bind_future, latest_bundles, load_master, dt as basis_dt
 from single_bond_hedge import evaluate_single_bonds
+from curve_hedge import analyze as analyze_curve, optimize as optimize_curve, KEYS, risk_measure
+from order_ticket import build_ticket
+from tkinter import messagebox
 from dashboard_widgets import ACCENT, INK, MUTED, WARN, build_dashboard
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -470,6 +473,79 @@ class Dashboard(tk.Tk):
         return (f"{name}: level {float(result['latest_rv_level']):+.4f} | 평균 {float(result['level_mean']):+.4f} "
                 f"| z-score {float(result['zscore']):+.3f} | 표본 {samples}")
 
+    def _curve_context(self, row, face):
+        if not 0 <= (datetime.now(timezone.utc)-basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
+            raise ValueError("수집 시각 지연")
+        master=load_master()
+        bundles=latest_bundles(DATA_DIR/"basis_hedge_cash.jsonl",cutoff=row["timestamp_utc"])
+        snapshots={}; models={}; results={}
+        for tenor in ("3y","10y"):
+            contract=str(row.get(tenor+"_contract","")).strip()
+            try:
+                snap=bind_future(bundles[contract],row,master)
+                r=evaluate_single_bonds(snap,master,face_eok=face)
+                models[tenor]=analyze_curve(snap,master,r)
+                snapshots[contract]=snap;results[tenor]=r
+            except (ValueError,KeyError,TypeError,OverflowError): continue
+        return master,snapshots,models,results
+
+    def _curve_plan(self, row):
+        face=float(self.hedge_face_eok.get())
+        master,snapshots,models,results=self._curve_context(row,face)
+        tenor=self.curve_tenor.get();code=self.curve_bond.get().strip()
+        model=models[tenor]; result=results[tenor]; risk=model["rows"][code]
+        bond=next(b for b in result["rows"] if b["code"]==code and b["status"]=="ok")
+        contract=model["contract"]
+        single={contract:bond["contracts_integer"]}
+        plan=single;res=risk["residual"];dual=None
+        if all(t in models for t in ("3y","10y")):
+            contracts=[models[t]["contract"] for t in ("3y","10y")]
+            if len({snapshots[c]["spot_settlement"] for c in contracts})==1:
+                vec=[models[t]["future_vector"] for t in ("3y","10y")]
+                cap=math.ceil(2*bond["cash_bpv_total"]/min(sum(v) for v in vec))+2
+                if cap<=2000:
+                    dual=optimize_curve(risk["cash_vector"],vec,max_contracts=cap)
+                    if self.curve_mode.get()=="dual":
+                        plan=dict(zip(contracts,dual["quantities"]));res=dual["residual"]
+        if self.curve_mode.get()=="dual" and dual is None:raise ValueError("3Y/10Y 동시 호가·모형 필요")
+        return master,snapshots,models,contract,code,face,bond,risk,plan,res,dual
+
+    def _render_curve_hedge(self,row,fresh):
+        if not hasattr(self,"curve_detail"):return
+        if not fresh:
+            self.curve_detail.config(text="최신 호가 대기 — 주문 티켓 차단");return
+        try:
+            _,_,models,contract,code,face,bond,risk,plan,res,dual=Dashboard._curve_plan(self,row)
+            def fmt(x):return "미판정" if x is None else f"{x:+.2f}bp"
+            direction=-1 if self.curve_side.get()=="sell_cash" else 1
+            risk_now=risk_measure([direction*x for x in res])
+            lines=[f"{code} × {contract} | {face:g}억 | 단일 {bond['contracts_integer']}계약",
+                   f"원시 금리차 {fmt(risk['raw_gap_bp'])} | 커브 단차 {fmt(risk['curve_gap_bp'])} | 보정 {fmt(risk['curve_adjusted_spot_gap_bp'])}",
+                   f"매입 RP 반영 선도차 {fmt(risk['forward_gap_bp'])} | 커브 보정 선도차 {fmt(risk['curve_adjusted_forward_gap_bp'])}",
+                   "헤지안: "+" / ".join(f"{c} {q}계약" for c,q in plan.items()),
+                   "잔여 키레이트 BPV (원/bp): "+" | ".join(f"{k:g}Y {direction*v:+,.0f}" for k,v in zip(KEYS,res)),
+                   f"평행잔여 {risk_now['parallel_bpv']:+,.0f} | 구간절대합 {risk_now['gross_key_bpv']:,.0f}원/bp",
+                   f"스트레스 P/L: 평행+10bp {risk_now['stress_parallel10']:+,.0f} | 기울기 {risk_now['stress_steepener5']:+,.0f} | 곡률 {risk_now['stress_butterfly5']:+,.0f}원",
+                   f"위험모형: {models[self.curve_tenor.get()]['future_method']} (proxy)"]
+            if dual is not None:lines.append(f"비교: 단일 구간절대합 {risk['gross_key_bpv']:,.0f} → 3Y/10Y {dual['quantities'][0]}/{dual['quantities'][1]}계약, {dual['gross_key_bpv']:,.0f}원/bp (L2 최적화)")
+            self.curve_detail.config(text="\n".join(lines))
+        except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+            self.curve_detail.config(text=f"커브/티켓 미판정: {exc}")
+
+    def _save_hedge_ticket(self):
+        try:
+            if self.pending_rows or not self.latest_row:raise ValueError("최신 데이터 대기")
+            limits=json.loads((DATA_DIR/"order_limits.json").read_text(encoding="utf-8"))
+            if not messagebox.askyesno("주문 티켓","실제 주문을 전송하지 않습니다. 최신 호가와 한도 재검증 후 수동 검토용 티켓을 저장하시겠습니까?",parent=self):return
+            master,snaps,_,contract,code,face,_,_,plan,res,_=Dashboard._curve_plan(self,self.latest_row)
+            ticket=build_ticket(snaps,master,contract,code,face,plan,res,self.curve_side.get(),datetime.now(timezone.utc).isoformat(),limits)
+            folder=DATA_DIR/"manual_order_drafts";folder.mkdir(parents=True,exist_ok=True)
+            path=folder/(ticket["ticket_id"]+".json")
+            with path.open("x",encoding="utf-8") as f:json.dump(ticket,f,ensure_ascii=False,indent=2,allow_nan=False)
+            messagebox.showinfo("수동 검토용 티켓",f"저장: {path.name}\n미전송 · 재호가 및 주문 확인 필수",parent=self)
+        except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+            messagebox.showwarning("티켓 차단",str(exc),parent=self)
+
     def _render_single_hedge(self, row, fresh):
         if not hasattr(self, "single_hedge"):
             return
@@ -505,6 +581,7 @@ class Dashboard(tk.Tk):
 
     def _render_basket_basis(self, row, fresh):
         Dashboard._render_single_hedge(self, row, fresh)
+        Dashboard._render_curve_hedge(self, row, fresh)
         if not hasattr(self, "basket_basis"):
             return
         if not fresh:
