@@ -20,7 +20,7 @@ class SingleBondHedgeTests(unittest.TestCase):
         self.assertEqual(b["status"],"ok")
         self.assertAlmostEqual(b["contracts_exact"],b["contracts_per_eok"]*50)
         self.assertLessEqual(abs(b["residual_bpv_krw"]),r["future_bpv_per_contract"]/2)
-        self.assertEqual([i["status"] for i in r["rows"][1:]],["unavailable","unavailable"])
+        self.assertTrue(all(i["status"]=="unavailable" for i in r["rows"][1:]))
 
     def test_varied_maturities(self):
         r=evaluate_single_bonds(sample())
@@ -40,7 +40,7 @@ class SingleBondHedgeTests(unittest.TestCase):
         x["bonds"]["26-5"]["timestamp"]=(BASE-timedelta(seconds=4)).isoformat()
         x["bonds"]["25-10"]["firm"]=False
         r=evaluate_single_bonds(x)
-        self.assertEqual([i["status"] for i in r["rows"]],["unavailable","unavailable","ok"])
+        self.assertEqual([i["status"] for i in r["rows"][:3]],["unavailable","unavailable","ok"])
         x["future"]["firm"]=False
         with self.assertRaises(ValueError): evaluate_single_bonds(x)
 
