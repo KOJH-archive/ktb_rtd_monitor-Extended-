@@ -58,11 +58,39 @@ def normalize(table, master, observed):
     return [g for c,g in groups.items() if c not in bad and set(g["bonds"])==set(master["contracts"][c]["bonds"])]
 
 
+
+def normalize_hedges(table, master, observed):
+    """Risk-only stream: retain each valid individual firm quote even without RP.
+    Full basket/funding normalization remains separate and unchanged.
+    """
+    if not table or tuple(table[0])!=FIELDS: raise ValueError("BasisRTD header mismatch")
+    groups={}; bad=set()
+    for values in table[1:]:
+        if not values or not any(v not in (None,"") for v in values): continue
+        row=dict(zip(FIELDS,values)); c=str(row.get("contract","")).strip()
+        if c not in master["contracts"]: continue
+        try:
+            code=str(row["bond_code"]).strip()
+            if code not in master["contracts"][c]["bonds"]: continue
+            spot=excel_date(row["spot_settlement"])
+            stamp=excel_time(row["timestamp"])
+            if dt(stamp)>observed: continue
+            kind=row["quote_kind"]
+            if kind not in ("dirty","clean","yield_pct") or not firm(row["firm"]): continue
+            q=dict(timestamp=stamp,quote_kind=kind,bid=n(row["bid"]),ask=n(row["ask"]),firm=True)
+            group=groups.setdefault(c,dict(contract=c,timestamp=observed.isoformat(),spot_settlement=spot,bonds={}))
+            if group["spot_settlement"]!=spot or code in group["bonds"]:
+                bad.add(c); continue
+            group["bonds"][code]=q
+        except (ValueError,TypeError,KeyError,OverflowError): continue
+    return [g for c,g in groups.items() if c not in bad]
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--workbook",default="국채선물 호가창.xlsx")
     p.add_argument("--sheet",default="BasisRTD")
     p.add_argument("--output",type=Path,default=Path("data/basis_cash.jsonl"))
+    p.add_argument("--hedge-output",type=Path,default=Path("data/basis_hedge_cash.jsonl"))
     p.add_argument("--template",type=Path,help="write blank CSV template and exit")
     args=p.parse_args();master=load_master()
     if args.template:
@@ -74,14 +102,20 @@ def main():
     from ktb_rtd_monitor import ExcelRtdReader
     reader=ExcelRtdReader(args.workbook,args.sheet)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    with args.output.open("a",encoding="utf-8",newline="\n") as f:
+    args.hedge_output.parent.mkdir(parents=True,exist_ok=True)
+    if args.output.resolve()==args.hedge_output.resolve(): p.error("output paths must differ")
+    with args.output.open("a",encoding="utf-8",newline="\n") as f, args.hedge_output.open("a",encoding="utf-8",newline="\n") as h:
         try:
             while True:
                 start=time.monotonic()
                 try:
                     reader._sheet=reader._sheet or reader._connect()
                     table=reader._sheet.range("A1:S33").options(ndim=2).value
-                    for bundle in normalize(table,master,datetime.now(timezone.utc)):
+                    observed=datetime.now(timezone.utc)
+                    for bundle in normalize_hedges(table,master,observed):
+                        h.write(json.dumps(bundle,ensure_ascii=False,allow_nan=False)+"\n")
+                    h.flush()
+                    for bundle in normalize(table,master,observed):
                         f.write(json.dumps(bundle,ensure_ascii=False,allow_nan=False)+"\n")
                     f.flush()
                 except Exception as exc:
