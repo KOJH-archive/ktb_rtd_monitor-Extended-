@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from basis_engine import *
 from basis_backtest import replay, joined
 from basis_rtd_collector import FIELDS, normalize
+from basis_settlement import settlement_result
 
 MASTER_DATA=load_master()
 BASE=datetime(2026,12,24,1,tzinfo=timezone.utc)
@@ -78,6 +79,19 @@ class BasisTests(unittest.TestCase):
         out=normalize(table,MASTER_DATA,BASE)
         self.assertEqual(out[0]["bonds"].keys(),x["bonds"].keys())
         self.assertEqual(normalize(table[:-1],MASTER_DATA,BASE),[])
+    def test_settlement_real_final_required(self):
+        e=sample()
+        t="2027-03-17T01:00:00+00:00"
+        final={"contract":e["contract"],"timestamp":t,"cash_settlement_date":"2027-03-17",
+               "official_final_price":106.2,"final_price_timestamp":"2027-03-16T04:00:00+00:00",
+               "official_source":"SYNTHETIC_TEST_ONLY","official_verified":True,
+               "bonds":{code:dict(q,timestamp=t) for code,q in e["bonds"].items()}}
+        r=settlement_result(e,final,"short_future",MASTER_DATA,cost_ticks=1,margin_cost_krw=100)
+        self.assertAlmostEqual(r["futures_krw"],(120-106.2)*1e6)
+        self.assertAlmostEqual(r["net_krw"],r["futures_krw"]+r["cash_including_model_carry_krw"]-10100)
+        final["official_verified"]=False
+        with self.assertRaises(ValueError):
+            settlement_result(e,final,"short_future",MASTER_DATA,cost_ticks=1,margin_cost_krw=0)
     def test_no_lookahead(self):
         c=sample(2);r={"timestamp_utc":sample(1)["timestamp"],
                        "3y_contract":c["contract"]}
