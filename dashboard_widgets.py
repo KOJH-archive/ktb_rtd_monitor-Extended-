@@ -211,15 +211,15 @@ def build_dashboard(view):
     row_label(single, "현물 매수 → 선물 매도 (역거래는 반대). 정수 계약수는 절대 잔여 BPV 최소화. "
               "평행 금리변동 가정이며 커브/베이시스·RP 위험은 남습니다.", size=9, color=MUTED)
 
-    curve_risk = panel(basis_page, "지표물 · 커브 불일치 · 주문 티켓", "개별 현물과 3Y/10Y 선물 · 액면 기준 · 키레이트 BPV 모형")
+    curve_risk = panel(basis_page, "지표물 · 커브 불일치 · 주문 티켓", "지표 별칭 2y/3y/5y/10y 자동 전환 또는 명시적 종목코드 · 키레이트 BPV 모형")
     curve_risk.pack(fill="x", pady=(0, 8))
     selectors = tk.Frame(curve_risk, bg=PANEL)
     selectors.pack(fill="x")
-    view.curve_bond = tk.StringVar(master=view, value="26-12")
+    view.curve_bond = tk.StringVar(master=view, value="3y")
     view.curve_tenor = tk.StringVar(master=view, value="3y")
     view.curve_mode = tk.StringVar(master=view, value="single")
     view.curve_side = tk.StringVar(master=view, value="buy_cash")
-    for label,var,values in (("종목",view.curve_bond,None),("기준선물",view.curve_tenor,("3y","10y")),
+    for label,var,values in (("지표/종목",view.curve_bond,None),("기준선물",view.curve_tenor,("3y","10y")),
                             ("헤지",view.curve_mode,("single","dual")),("방향",view.curve_side,("buy_cash","sell_cash"))):
         text(selectors,label,9).pack(side="left",padx=(0,3))
         widget=ttk.Entry(selectors,textvariable=var,width=9) if values is None else ttk.Combobox(selectors,textvariable=var,values=values,width=10,state="readonly")
