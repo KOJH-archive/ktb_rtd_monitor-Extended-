@@ -49,7 +49,18 @@
 basis_config.example.json을 data/basis_config.json으로 복사하여 실제 round-trip 추가비용(틱) 및 스트레스 reserve(틱)를 입력. null 상태에서는 미판정.
 기존 대시보드 시작 → 현선물 베이시스 탭. 원천시각 3초 초과, RP 조건 1시간 초과, 시간 역전/교차호가/불완전 바스켓/계약월 불일치/비실행 호가/만기 당일에 미판정. 현물 JSONL과 기존 선물 CSV의 as-of 연결은 미래 데이터를 사용하지 않음. 데이터 공급 조건이 충족될 때만 표시.
 
-## 백테스트
+## 개별 현물 × 선물 실시간 BPV 헤지
+
+실거래 단위는 바스켓 전체가 아니라 현물 종목 하나와 거래 대상 선물이다. 대시보드 현선물 베이시스 탭 상단에서 계약별 바스켓 구성 종목을 각각 독립적으로 조회한다. 필요 현물 액면(억원)을 입력하면 다음 계산을 자동 갱신한다.
+
+- 현물 BPV/억 = (가격(YTM−1bp) − 가격(YTM+1bp)) ÷ 2 × 1,000,000 (원/bp). 현물 clean/dirty/yield 호가를 실제 결제일 기준 dirty mid와 YTM으로 변환.
+- 선물 BPV/계약: 실제 선물 최우선 호가 mid에서 5% 정규 반기 표준채권(3년 또는 10년)의 내재수익률 역산 후 동일 ±1bp 재가격. KRX 상품 사양(액면 1억원, 승수 100만) 기준.
+- 이론 선물 계약수 = 현물 BPV/억 × 액면 억원 ÷ 선물 BPV/계약. 가장 가까운 정수(정확히 절반이면 올림)와 잔여 BPV(현물 매수·선물 매도 기준, 역거래는 부호 반대)를 표시. 주문 가능 수량이 아니며 현물 시장가치가 아니라 액면 기준.
+- 현물 종목별 원천 firm 호가·결제일과 동일 선물 계약의 최신 firm 호가가 필요. RP, 다른 바스켓 호가, 비용 설정 없이 BPV만 계산 가능. 지연(3초), 시간 역전, 계약 불일치, 교차호가, 미확인 호가는 미판정. 개별 호가 스트림은 `data/basis_hedge_cash.jsonl`에 별도 저장되므로 기존 전 바스켓 파일의 검증은 완화하지 않는다.
+- 같은 BasisRTD 시트를 사용하되 BPV 계산만 할 때는 contract, bond_code, spot_settlement, timestamp, quote_kind, bid, ask, firm 열만 연결하면 된다. 수집기는 기본적으로 두 스트림을 1초 주기로 관측한다. 기존 실행 배치는 선물 heartbeat 1초로 조정(실제 원천 갱신 시각은 공급자 확인). 기존 수집기 수동 실행 시 `--heartbeat-seconds 1` 사용. 두 스트림은 관측 시각 기준 backward join을 사용.
+- 평행 금리변동 1차 헤지일 뿐이며 개별 채권의 curve/key-rate, spread, repo, 잔존 만기, 결제 바스켓 차이는 손익에 남는다. 기존 전체 바스켓 모형 백테스트는 가상의 참고 경로로 유지; 개별 2-leg 전략의 신호, 체결/비용, 실거래 P&L 백테스트는 별도 개발 필요.
+
+## 백테스트 (전체 바스켓 가정 참고)
 
     python basis_backtest.py data/basis_cash.jsonl --futures-csv data/snapshots_enhanced_YYYYMMDD.csv --output data/basis_report_new.json --evaluate-from YYYY-MM-DD --horizon 10 --cost-ticks COST --reserve-ticks RESERVE --min-edge-ticks EDGE
 
