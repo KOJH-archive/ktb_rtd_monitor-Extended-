@@ -7,6 +7,7 @@ import time
 from datetime import datetime, date, timezone
 from pathlib import Path
 from basis_engine import KST, dt, day, n, load_master
+from single_bond_hedge import eligible_codes, benchmark_codes
 
 FIELDS=("contract","bond_code","spot_settlement","timestamp","quote_kind","bid","ask",
         "bid_face","ask_face","firm","funding_timestamp","funding_through","repo_pct",
@@ -39,7 +40,9 @@ def normalize(table, master, observed):
         if c not in master["contracts"]:continue
         try:
             code=str(row["bond_code"]).strip()
-            if code not in master["contracts"][c]["bonds"]:raise ValueError("wrong bond")
+            if code not in master["contracts"][c]["bonds"]:
+                if code in benchmark_codes(master,observed.astimezone(KST).date()).values(): continue
+                raise ValueError("wrong bond")
             q={k:row[k] for k in FIELDS[3:]}
             q["timestamp"]=excel_time(q["timestamp"])
             q["funding_timestamp"]=excel_time(q["funding_timestamp"])
@@ -71,13 +74,22 @@ def normalize_hedges(table, master, observed):
         if c not in master["contracts"]: continue
         try:
             code=str(row["bond_code"]).strip()
-            if code not in master["contracts"][c]["bonds"]: continue
+            if code not in eligible_codes(master,c,observed.astimezone(KST).date()): continue
             spot=excel_date(row["spot_settlement"])
             stamp=excel_time(row["timestamp"])
             if dt(stamp)>observed: continue
             kind=row["quote_kind"]
             if kind not in ("dirty","clean","yield_pct") or not firm(row["firm"]): continue
             q=dict(timestamp=stamp,quote_kind=kind,bid=n(row["bid"]),ask=n(row["ask"]),firm=True)
+            # Optional size and funding fields are independent of risk calculation.
+            for key in ("bid_face","ask_face","borrow_face","repo_pct","haircut_fraction","haircut_funding_pct",
+                        "short_proceeds_pct","borrow_fee_pct","reinvest_pct"):
+                try: q[key]=n(row.get(key))
+                except (ValueError,TypeError): pass
+            try:
+                q["funding_timestamp"]=excel_time(row.get("funding_timestamp"))
+                q["funding_through"]=excel_date(row.get("funding_through"))
+            except (ValueError,TypeError): pass
             group=groups.setdefault(c,dict(contract=c,timestamp=observed.isoformat(),spot_settlement=spot,bonds={}))
             if group["spot_settlement"]!=spot or code in group["bonds"]:
                 bad.add(c); continue
@@ -97,7 +109,7 @@ def main():
         with args.template.open("x",encoding="utf-8-sig",newline="") as f:
             w=csv.DictWriter(f,fieldnames=FIELDS);w.writeheader()
             for c,config in master["contracts"].items():
-                for code in config["bonds"]:w.writerow({"contract":c,"bond_code":code})
+                for code in dict.fromkeys(config["bonds"]+[v for x in master.get("benchmark_sets",[]) for v in x["codes"].values()]):w.writerow({"contract":c,"bond_code":code})
         return
     from ktb_rtd_monitor import ExcelRtdReader
     reader=ExcelRtdReader(args.workbook,args.sheet)
@@ -110,7 +122,7 @@ def main():
                 start=time.monotonic()
                 try:
                     reader._sheet=reader._sheet or reader._connect()
-                    table=reader._sheet.range("A1:S33").options(ndim=2).value
+                    table=reader._sheet.range("A1:S100").options(ndim=2).value
                     observed=datetime.now(timezone.utc)
                     for bundle in normalize_hedges(table,master,observed):
                         h.write(json.dumps(bundle,ensure_ascii=False,allow_nan=False)+"\n")
