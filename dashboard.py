@@ -14,6 +14,7 @@ from market_extensions import (AlertEngine, ForeignFlowTracker, WindowsNotifier,
 from signal_engine import SignalEngine, validated_row
 from curve_context import CashCurveTracker
 from cash_risk import load_cash_days, target_packages
+from basis_engine import evaluate, bind_future, latest_bundles, load_master, dt as basis_dt
 from dashboard_widgets import ACCENT, INK, MUTED, WARN, build_dashboard
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -468,6 +469,38 @@ class Dashboard(tk.Tk):
         return (f"{name}: level {float(result['latest_rv_level']):+.4f} | 평균 {float(result['level_mean']):+.4f} "
                 f"| z-score {float(result['zscore']):+.3f} | 표본 {samples}")
 
+    def _render_basket_basis(self, row, fresh):
+        if not hasattr(self, "basket_basis"):
+            return
+        if not fresh:
+            self.basket_basis.config(text="선물 데이터 지연/미연결 — 차익 후보 차단")
+            return
+        try:
+            master = load_master()
+            config = json.loads((DATA_DIR / "basis_config.json").read_text(encoding="utf-8"))
+            bundles = latest_bundles(DATA_DIR / "basis_cash.jsonl", cutoff=row["timestamp_utc"])
+            lines = []
+            for tenor in ("3y", "10y"):
+                contract = str(row.get(tenor + "_contract", "")).strip()
+                try:
+                    cash = bundles[contract]
+                    merged = bind_future(cash, row, master)
+                    # Source timestamp check against actual current time as well.
+                    if (datetime.now(timezone.utc) - basis_dt(row["timestamp_utc"])).total_seconds() > 3:
+                        raise ValueError("수집 시각 지연")
+                    result = evaluate(merged, master, cost_ticks=config["cost_ticks"],
+                                      reserve_ticks=config["reserve_ticks"])
+                    lines.append(f"{contract} | 모형 {result['fair']:.4f} | 매도/매수 환산 {result['lower']:.4f} / {result['upper']:.4f}")
+                    lines.append(f"  선물매도 후보 {result['short_edge_ticks']:+.2f}틱 ({result['short_capacity']}계약) / "
+                                 f"선물매수 후보 {result['long_edge_ticks']:+.2f}틱 ({result['long_capacity']}계약)")
+                    lines.extend(f"  {b['code']} RP {b['repo_pct']:.3f}% | 헤지액면 {b['hedge_face']:,.0f}원/계약"
+                                 for b in result["detail"])
+                except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                    lines.append(f"{tenor.upper()} | 미판정: {exc}")
+            self.basket_basis.config(text="\n".join(lines))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.basket_basis.config(text=f"바스켓/RP 데이터 미연결 또는 오류: {exc}")
+
     def refresh(self):
         try:
             csv_path = current_csv()
@@ -567,6 +600,7 @@ class Dashboard(tk.Tk):
                 self.curve_position.config(text=curve_position)
                 self.curve_trend.config(text=curve_trend)
                 self._render_overview(row, fresh)
+                Dashboard._render_basket_basis(self, row, fresh)
                 if not fresh and not self.pending_rows:
                     self.flow.config(text="호가잔량 압력: 최신 데이터 대기")
                     self.basis.config(text="수동 적정가 비교: 최신 데이터 대기")
@@ -610,6 +644,7 @@ class Dashboard(tk.Tk):
         self.curve_position.config(text="현물 RTD 데이터 대기")
         self.curve_trend.config(text="5·15분 변화: 기준 데이터 대기")
         self._render_overview(None, False)
+        Dashboard._render_basket_basis(self, None, False)
 
 
 class AlertEditor(tk.Toplevel):
@@ -708,3 +743,4 @@ class AlertEditor(tk.Toplevel):
         self.destroy()
 
 if __name__ == "__main__": Dashboard().mainloop()
+
