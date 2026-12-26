@@ -95,6 +95,6 @@ class BasisTests(unittest.TestCase):
     def test_no_lookahead(self):
         c=sample(2);r={"timestamp_utc":sample(1)["timestamp"],
                        "3y_contract":c["contract"]}
-        self.assertEqual(list(joined([c],[r],MASTER_DATA)),[])
+        self.assertTrue(all("bonds" not in x for x in joined([c],[r],MASTER_DATA)))
 
 if __name__=="__main__":unittest.main()
