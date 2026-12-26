@@ -24,17 +24,20 @@ class OpenTrade:
     row: dict[str, object]
 
 
-def replay(path: Path, settings_path: Path, diagnostics: dict | None = None) -> list[dict[str, object]]:
-    settings = load_settings(settings_path)
+def replay(path: Path, settings_path: Path, diagnostics: dict | None = None, *, settings_override=None) -> list[dict[str, object]]:
+    settings = settings_override if settings_override is not None else load_settings(settings_path)
     engine = SignalEngine(settings)
     beta = engine.beta
     position: OpenTrade | None = None
-    pending: tuple[int, str] | None = None
+    pending: tuple[int, str, str | None] | None = None
+    attempted_idea = None
+    previous_state = 0
     previous: dict[str, object] | None = None
     records: list[dict[str, object]] = []
     stats = diagnostics if diagnostics is not None else {}
     stats.update(rows=0, invalid_rows=0, resets=0, ready_rows=0, max_fast_samples=0,
-                 max_completed_minutes=0, entries=0, closed=0, unclosed=0)
+                 max_completed_minutes=0, entries=0, closed=0, unclosed=0,
+                 state_transitions=0, entry_intents=0, canceled_entries=0, direct_reversals=0)
 
     def finish(row: dict[str, object], reason: str, realized: bool, signal_time: str = "") -> None:
         nonlocal position
@@ -71,7 +74,9 @@ def replay(path: Path, settings_path: Path, diagnostics: dict | None = None) -> 
                 stats["invalid_rows"] += 1
                 if position is not None and previous is not None:
                     finish(previous, "invalid_data", False)
+                if pending is not None and pending[0]:stats["canceled_entries"]+=1
                 pending = None
+                previous_state=0
                 engine.reset()
                 previous = None
                 continue
@@ -79,26 +84,40 @@ def replay(path: Path, settings_path: Path, diagnostics: dict | None = None) -> 
                 stats["resets"] += 1
                 if position is not None and previous is not None:
                     finish(previous, result.reset_reason, False)
+                if pending is not None and pending[0]:stats["canceled_entries"]+=1
                 pending = None
+                previous_state=0
+            if result.state!=previous_state:
+                stats["state_transitions"]+=1
+                if result.state*previous_state<0:stats["direct_reversals"]+=1
+            previous_state=result.state
             stats["ready_rows"] += int(result.ready)
             stats["max_fast_samples"] = max(stats["max_fast_samples"], (result.fast or {}).get("samples", 0))
             stats["max_completed_minutes"] = max(stats["max_completed_minutes"], (result.core or {}).get("samples", 0))
-            # Fill only a decision from an earlier row, irrespective of this
-            # row's newly calculated signal. A gap cancels the pending intent.
+            # Next observation only. Stable profile rechecks that the same idea
+            # still has sufficient target-distance after costs; legacy unchanged.
             if pending is not None:
-                target, signal_time = pending
+                target, signal_time, idea_id = pending
                 if position is not None and target != position.state:
                     finish(row, "signal_exit_next_observation", True, signal_time)
                 if target and position is None:
-                    position = OpenTrade(target, signal_time, row)
-                    stats["entries"] += 1
+                    if settings.stability.enabled and (not result.ready or result.state!=target or not result.entry_allowed
+                            or (result.stability or {}).get("idea_id")!=idea_id):
+                        stats["canceled_entries"]+=1
+                    else:
+                        position = OpenTrade(target, signal_time, row)
+                        stats["entries"] += 1
                 pending = None
             if result.ready:
                 target = result.state
                 if position is not None and target != position.state:
-                    pending = (target if result.entry_allowed else 0, str(row["timestamp_utc"]))
+                    pending = (target if result.entry_allowed and not settings.stability.enabled else 0, str(row["timestamp_utc"]), None)
                 elif position is None and target and result.entry_allowed:
-                    pending = (target, str(row["timestamp_utc"]))
+                    idea=(result.stability or {}).get("idea_id")
+                    if not settings.stability.enabled or (idea is not None and idea!=attempted_idea):
+                        pending = (target, str(row["timestamp_utc"]), idea)
+                        attempted_idea=idea
+                        stats["entry_intents"]+=1
             elif position is not None:
                 finish(row, "signal_not_ready", False)
             previous = row
@@ -130,8 +149,10 @@ def main() -> int:
           f"{sum(float(record['net_pnl_points']) for record in closed):+.6f}")
     print("Unclosed marks excluded. Next recorded quote is not a guaranteed fill.")
     print("Fractional hedge, no depth/latency/slippage/margin/funding model; no alpha validation.")
+    print("Stable profile rechecks entry on next quote; duration measured from idea, not actual fill.")
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
