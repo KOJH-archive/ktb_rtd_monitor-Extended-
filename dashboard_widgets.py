@@ -211,6 +211,23 @@ def build_dashboard(view):
     row_label(single, "현물 매수 → 선물 매도 (역거래는 반대). 정수 계약수는 절대 잔여 BPV 최소화. "
               "평행 금리변동 가정이며 커브/베이시스·RP 위험은 남습니다.", size=9, color=MUTED)
 
+    curve_risk = panel(basis_page, "지표물 · 커브 불일치 · 주문 티켓", "개별 현물과 3Y/10Y 선물 · 액면 기준 · 키레이트 BPV 모형")
+    curve_risk.pack(fill="x", pady=(0, 8))
+    selectors = tk.Frame(curve_risk, bg=PANEL)
+    selectors.pack(fill="x")
+    view.curve_bond = tk.StringVar(master=view, value="26-12")
+    view.curve_tenor = tk.StringVar(master=view, value="3y")
+    view.curve_mode = tk.StringVar(master=view, value="single")
+    view.curve_side = tk.StringVar(master=view, value="buy_cash")
+    for label,var,values in (("종목",view.curve_bond,None),("기준선물",view.curve_tenor,("3y","10y")),
+                            ("헤지",view.curve_mode,("single","dual")),("방향",view.curve_side,("buy_cash","sell_cash"))):
+        text(selectors,label,9).pack(side="left",padx=(0,3))
+        widget=ttk.Entry(selectors,textvariable=var,width=9) if values is None else ttk.Combobox(selectors,textvariable=var,values=values,width=10,state="readonly")
+        widget.pack(side="left",padx=(0,8))
+    view.curve_detail = row_label(curve_risk,"지표물 및 선물 호가 대기",size=10)
+    ttk.Button(curve_risk,text="주문 티켓 저장 (전송 없음)",command=view._save_hedge_ticket).pack(anchor="w",pady=4)
+    row_label(curve_risk,"실제 주문 API 미연결. 티켓은 최신 실행 가능 잔량·위험 한도 충족 시에만 생성. 커브 보정치는 적정가/확정 수익 아님.",size=9,color=MUTED)
+
     arb = panel(basis_page, "결제 바스켓 · RP 적정가 참고", "전체 바스켓 동시 거래 가정의 모형 비교 — 개별 채권 거래 신호 아님")
     arb.pack(fill="x")
     view.basket_basis = row_label(arb, "바스켓/RP 데이터 미연결", size=11)
