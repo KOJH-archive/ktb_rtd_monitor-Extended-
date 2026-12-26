@@ -15,7 +15,8 @@ from signal_engine import SignalEngine, validated_row
 from curve_context import CashCurveTracker
 from cash_risk import load_cash_days, target_packages
 from basis_engine import evaluate, bind_future, latest_bundles, load_master, dt as basis_dt
-from single_bond_hedge import evaluate_single_bonds
+from single_bond_hedge import evaluate_single_bonds, benchmark_codes
+from benchmark_roll import live_master,resolve_code
 from curve_hedge import analyze as analyze_curve, optimize as optimize_curve, KEYS, risk_measure
 from order_ticket import build_ticket
 from tkinter import messagebox
@@ -476,7 +477,7 @@ class Dashboard(tk.Tk):
     def _curve_context(self, row, face):
         if not 0 <= (datetime.now(timezone.utc)-basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
             raise ValueError("수집 시각 지연")
-        master=load_master()
+        master=live_master(row["timestamp_utc"],DATA_DIR/"benchmark_status.json")
         bundles=latest_bundles(DATA_DIR/"basis_hedge_cash.jsonl",cutoff=row["timestamp_utc"])
         snapshots={}; models={}; results={}
         for tenor in ("3y","10y"):
@@ -492,7 +493,7 @@ class Dashboard(tk.Tk):
     def _curve_plan(self, row):
         face=float(self.hedge_face_eok.get())
         master,snapshots,models,results=self._curve_context(row,face)
-        tenor=self.curve_tenor.get();code=self.curve_bond.get().strip()
+        tenor=self.curve_tenor.get();code=resolve_code(master,self.curve_bond.get(),basis_dt(row["timestamp_utc"]).astimezone(timezone(timedelta(hours=9))).date())
         model=models[tenor]; result=results[tenor]; risk=model["rows"][code]
         bond=next(b for b in result["rows"] if b["code"]==code and b["status"]=="ok")
         contract=model["contract"]
@@ -536,9 +537,16 @@ class Dashboard(tk.Tk):
         try:
             if self.pending_rows or not self.latest_row:raise ValueError("최신 데이터 대기")
             limits=json.loads((DATA_DIR/"order_limits.json").read_text(encoding="utf-8"))
-            if not messagebox.askyesno("주문 티켓","실제 주문을 전송하지 않습니다. 최신 호가와 한도 재검증 후 수동 검토용 티켓을 저장하시겠습니까?",parent=self):return
+            pre,_,_,precontract,precode,preface,_,_,preplan,_,_=Dashboard._curve_plan(self,self.latest_row)
+            preside=self.curve_side.get()
+            if pre.get("benchmark_mode")!="auto_active":raise ValueError("자동 지표물 갱신 미확인")
+            summary=f"{precode} {preface:g}억 {preside} / "+", ".join(f"{c}: {q}계약" for c,q in preplan.items())
+            if not messagebox.askyesno("주문 티켓",summary+"\n실제 주문을 전송하지 않습니다. 재검증 후 수동 검토용 티켓을 저장하시겠습니까?",parent=self):return
             master,snaps,_,contract,code,face,_,_,plan,res,_=Dashboard._curve_plan(self,self.latest_row)
+            if master.get("benchmark_mode")!="auto_active" or (master.get("benchmark_version"),contract,code,face,plan,self.curve_side.get())!=(pre.get("benchmark_version"),precontract,precode,preface,preplan,preside):
+                raise ValueError("지표물/계약/수량 변경 — 새 티켓을 다시 확인하세요")
             ticket=build_ticket(snaps,master,contract,code,face,plan,res,self.curve_side.get(),datetime.now(timezone.utc).isoformat(),limits)
+            ticket["benchmark_version"]=master.get("benchmark_version")
             folder=DATA_DIR/"manual_order_drafts";folder.mkdir(parents=True,exist_ok=True)
             path=folder/(ticket["ticket_id"]+".json")
             with path.open("x",encoding="utf-8") as f:json.dump(ticket,f,ensure_ascii=False,indent=2,allow_nan=False)
@@ -556,9 +564,11 @@ class Dashboard(tk.Tk):
             if not 0 <= (datetime.now(timezone.utc) - basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
                 raise ValueError("수집 시각 지연")
             face = float(self.hedge_face_eok.get())
-            master = load_master()
+            master = live_master(row["timestamp_utc"],DATA_DIR/"benchmark_status.json")
             bundles = latest_bundles(DATA_DIR / "basis_hedge_cash.jsonl", cutoff=row["timestamp_utc"])
-            lines = []
+            bm=benchmark_codes(master,basis_dt(row["timestamp_utc"]).astimezone(timezone(timedelta(hours=9))).date())
+            lines = ["지표물 "+master.get("benchmark_mode","manual")+" | "+" / ".join(f"{k.upper()} {v}" for k,v in bm.items())]
+            if master.get("benchmark_reason"):lines.append(master["benchmark_reason"])
             for tenor in ("3y", "10y"):
                 contract = str(row.get(tenor + "_contract", "")).strip()
                 try:
