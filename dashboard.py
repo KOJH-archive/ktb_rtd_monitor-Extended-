@@ -15,6 +15,7 @@ from signal_engine import SignalEngine, validated_row
 from curve_context import CashCurveTracker
 from cash_risk import load_cash_days, target_packages
 from basis_engine import evaluate, bind_future, latest_bundles, load_master, dt as basis_dt
+from single_bond_hedge import evaluate_single_bonds
 from dashboard_widgets import ACCENT, INK, MUTED, WARN, build_dashboard
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -469,7 +470,41 @@ class Dashboard(tk.Tk):
         return (f"{name}: level {float(result['latest_rv_level']):+.4f} | 평균 {float(result['level_mean']):+.4f} "
                 f"| z-score {float(result['zscore']):+.3f} | 표본 {samples}")
 
+    def _render_single_hedge(self, row, fresh):
+        if not hasattr(self, "single_hedge"):
+            return
+        if not fresh:
+            self.single_hedge.config(text="선물 데이터 지연/미연결 — BPV 미판정")
+            return
+        try:
+            if not 0 <= (datetime.now(timezone.utc) - basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
+                raise ValueError("수집 시각 지연")
+            face = float(self.hedge_face_eok.get())
+            master = load_master()
+            bundles = latest_bundles(DATA_DIR / "basis_hedge_cash.jsonl", cutoff=row["timestamp_utc"])
+            lines = []
+            for tenor in ("3y", "10y"):
+                contract = str(row.get(tenor + "_contract", "")).strip()
+                try:
+                    merged = bind_future(bundles[contract], row, master)
+                    result = evaluate_single_bonds(merged, master, face_eok=face)
+                    lines.append(f"{contract} | 선물 BPV {result['future_bpv_per_contract']:,.0f}원/bp/계약 | 현물 {face:g}억")
+                    for b in result["rows"]:
+                        if b["status"] != "ok":
+                            lines.append(f"  {b['code']} | 호가 미판정")
+                            continue
+                        lines.append(f"  {b['code']} | YTM {b['yield_pct']:.3f}% | BPV {b['cash_bpv_per_eok']:,.0f}원/bp/억 | "
+                                     f"{b['contracts_per_eok']:.4f}계약/억")
+                        lines.append(f"     {face:g}억: 이론 {b['contracts_exact']:.3f} → 정수 {b['contracts_integer']}계약 | "
+                                     f"잔여 {b['residual_bpv_krw']:+,.0f}원/bp")
+                except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                    lines.append(f"{tenor.upper()} | 미판정: {exc}")
+            self.single_hedge.config(text="\n".join(lines))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.single_hedge.config(text=f"개별 BPV 미연결/입력 오류: {exc}")
+
     def _render_basket_basis(self, row, fresh):
+        Dashboard._render_single_hedge(self, row, fresh)
         if not hasattr(self, "basket_basis"):
             return
         if not fresh:
@@ -491,8 +526,8 @@ class Dashboard(tk.Tk):
                     result = evaluate(merged, master, cost_ticks=config["cost_ticks"],
                                       reserve_ticks=config["reserve_ticks"])
                     lines.append(f"{contract} | 모형 {result['fair']:.4f} | 매도/매수 환산 {result['lower']:.4f} / {result['upper']:.4f}")
-                    lines.append(f"  선물매도 후보 {result['short_edge_ticks']:+.2f}틱 ({result['short_capacity']}계약) / "
-                                 f"선물매수 후보 {result['long_edge_ticks']:+.2f}틱 ({result['long_capacity']}계약)")
+                    lines.append(f"  바스켓 가정 선물매도 괴리 {result['short_edge_ticks']:+.2f}틱 ({result['short_capacity']}계약) / "
+                                 f"바스켓 가정 선물매수 괴리 {result['long_edge_ticks']:+.2f}틱 ({result['long_capacity']}계약)")
                     lines.extend(f"  {b['code']} RP {b['repo_pct']:.3f}% | 헤지액면 {b['hedge_face']:,.0f}원/계약"
                                  for b in result["detail"])
                 except (KeyError, ValueError, TypeError, OverflowError) as exc:
