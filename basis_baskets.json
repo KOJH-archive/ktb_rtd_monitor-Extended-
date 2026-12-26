@@ -112,6 +112,12 @@
       "coupon_pct": 3.375,
       "maturity": "2031-03-10",
       "isin": "KR103503GG37"
+    },
+    "26-7": {
+      "name": "국고03625-2809",
+      "coupon_pct": 3.625,
+      "maturity": "2028-09-10",
+      "isin": "KR103501GG96"
     }
   },
   "sources": [
@@ -123,5 +129,19 @@
     "https://goinsider.kr/bond/KR103501GGC1",
     "https://goinsider.kr/bond/KR103502GGC9"
   ],
-  "note": "Public designation reports. Maturity day and regular third-Tuesday / next-day dates must be confirmed against official issue/holiday calendar before execution; coupon schedule assumes unadjusted regular semiannual dates."
+  "note": "Public designation reports. Maturity day and regular third-Tuesday / next-day dates must be confirmed against official issue/holiday calendar before execution; coupon schedule assumes unadjusted regular semiannual dates.",
+  "benchmark_sets": [
+    {
+      "effective": "2026-12-16",
+      "review_before": "2027-03-10",
+      "codes": {
+        "2y": "26-7",
+        "3y": "26-12",
+        "5y": "26-9",
+        "10y": "26-13"
+      },
+      "source": "https://www.bond.co.kr/post/dawn/37261",
+      "note": "New issue and issuance schedule; verify live benchmark identity and ISIN before use. Review before next March roll."
+    }
+  ]
 }
