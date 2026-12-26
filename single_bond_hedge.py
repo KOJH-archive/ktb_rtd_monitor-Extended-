@@ -8,6 +8,20 @@ import math
 from basis_engine import (FACE, MULT, KST, age, day, dt, n, prices,
                           dirty_from_yield, yield_from_dirty, standard_price, load_master)
 
+def benchmark_codes(master, asof):
+    """Explicit dated mapping: never silently keep expired benchmark aliases."""
+    matches = [x for x in master.get("benchmark_sets", [])
+               if day(x["effective"]) <= asof < day(x["review_before"])]
+    if len(matches) > 1:
+        raise ValueError("overlapping benchmark definitions")
+    return dict(matches[0]["codes"]) if matches else {}
+
+
+def eligible_codes(master, contract, asof):
+    return list(dict.fromkeys(master["contracts"][contract]["bonds"] +
+                              list(benchmark_codes(master, asof).values())))
+
+
 BP = 0.01  # yield in percent units
 
 
@@ -69,7 +83,8 @@ def evaluate_single_bonds(snapshot, master=None, face_eok=1, quote_max_age=3):
     y = standard_yield(c["tenor"], (bid + ask) / 2)
     fbpv = bpv(lambda rate: standard_price(c["tenor"], rate), y)
     rows = []
-    for code in c["bonds"]:
+    benchmarks = benchmark_codes(master, local)
+    for code in eligible_codes(master, contract, local):
         try:
             bond = master["bonds"][code]
             q = snapshot["bonds"][code]
@@ -82,7 +97,8 @@ def evaluate_single_bonds(snapshot, master=None, face_eok=1, quote_max_age=3):
             cy = yield_from_dirty(bond, spot, (b + a) / 2)
             cbpv = bpv(lambda rate: dirty_from_yield(bond, spot, rate), cy)
             size = hedge_size(cbpv, fbpv, face_eok)
-            rows.append(dict(code=code, status="ok", yield_pct=cy, cash_bpv_per_eok=cbpv,
+            rows.append(dict(code=code, status="ok", benchmark=next((k for k,v in benchmarks.items() if v==code), None),
+                             yield_pct=cy, cash_bpv_per_eok=cbpv,
                              contracts_per_eok=cbpv/fbpv, **size))
         except (KeyError, ValueError, TypeError, OverflowError) as exc:
             rows.append(dict(code=code, status="unavailable", reason=str(exc)))
