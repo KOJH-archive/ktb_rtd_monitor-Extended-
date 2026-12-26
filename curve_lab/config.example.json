@@ -18,5 +18,19 @@
   "cost_multiple": 1.5,
   "futures_roundtrip_fee_krw": null,
   "cash_roundtrip_fee_per_eok_krw": null,
-  "package_reserve_krw": null
+  "package_reserve_krw": null,
+  "depth_fraction": 1.0,
+  "max_book_levels": 5,
+  "extra_slippage_ticks_per_future_side": 0.0,
+  "ewma_decay": 0.97,
+  "cov_shrinkage": 0.15,
+  "parallel_penalty": 2.0,
+  "slope_penalty": 2.0,
+  "dual_contract_cap": 30,
+  "kalman_process_var": 0.0001,
+  "cash_entry_start_kst": "09:00",
+  "cash_entry_cutoff_kst": "15:10",
+  "cash_exit_kst": "15:25",
+  "adverse_imbalance_threshold": null,
+  "require_basket_rp_for_mixed": false
 }

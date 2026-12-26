@@ -2,11 +2,12 @@
 from __future__ import annotations
 import csv,json,math
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from datetime import datetime
 from basis_engine import dt,day,KST,age,n,prices,yield_from_dirty,dirty_from_yield,standard_price,FACE,MULT
 from single_bond_hedge import bpv,standard_yield,benchmark_codes
 from benchmark_roll import fingerprint
+from curve_lab.execution import ladder
 
 CASH=("2y","3y","5y","10y")
 FUT=("f3y","f10y")
@@ -17,6 +18,10 @@ class Quote:
     bid:float; ask:float; unit:float; bid_size:float; ask_size:float
     borrow_size:float; settlement:str; kind:str; verified:bool=True
     bond:dict|None=None
+    bids:tuple=()
+    asks:tuple=()
+    funding:dict|None=None
+    basis:dict|None=None
 
 def master_for_bundle(base,bundle,archive):
     version=bundle.get("benchmark_version")
@@ -47,7 +52,7 @@ def cash_quotes(bundle,now,base,archive,lot):
             out[k]=Quote(k,code,y,(day(b["maturity"])-spot).days/365.25,
                          bpv(lambda r:dirty_from_yield(b,spot,r),y,face=lot),
                          bid,ask,lot/100,n(q.get("bid_face",0),0)/lot,n(q.get("ask_face",0),0)/lot,
-                         n(q.get("borrow_face",0),0)/lot,spot.isoformat(),"cash",True,b)
+                         n(q.get("borrow_face",0),0)/lot,spot.isoformat(),"cash",True,b,funding=q)
         except (ValueError,KeyError,TypeError,OverflowError):continue
     return out
 
@@ -67,7 +72,9 @@ def futures_quotes(row,now,master,allow_unverified=False):
             y=standard_yield(tenor,(bid+ask)/2);key="f"+tenor
             out[key]=Quote(key,code,y,float(tenor[:-1]),bpv(lambda r:standard_price(tenor,r),y),
                            bid,ask,MULT,n(row.get(tenor+"_bid1_qty",0),0),n(row.get(tenor+"_ask1_qty",0),0),
-                           math.inf,local.isoformat(),"future",verified)
+                           math.inf,local.isoformat(),"future",verified,
+                           bids=ladder(row,tenor,"bid",bid,n(row.get(tenor+"_bid1_qty",0),0)),
+                           asks=ladder(row,tenor,"ask",ask,n(row.get(tenor+"_ask1_qty",0),0)))
         except (ValueError,KeyError,TypeError,OverflowError):continue
     return out
 
@@ -84,6 +91,12 @@ def assemble(old,s,latest,base,archive,lot,allow_unverified):
     quote=futures_quotes(old,s,base,allow_unverified)
     contracts=[str(old.get(k+"_contract","")).strip() for k in ("3y","10y")]
     options=[latest[x] for x in contracts if x in latest]
+    # Basket diagnostics use each future’s own bundle, not the benchmark proxy.
+    from curve_lab.carry import basket_metrics
+    for key in FUT:
+        if key in quote and quote[key].code in latest:
+            metrics=basket_metrics(latest[quote[key].code],old,base,archive,s)
+            quote[key]=replace(quote[key],basis=metrics)
     partial={}
     for bundle in sorted(options,key=lambda x:dt(x["timestamp"]),reverse=True):
         try:
