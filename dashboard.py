@@ -2,7 +2,7 @@ from __future__ import annotations
 import csv, json, math, os, tkinter as tk
 from collections import deque
 from time import perf_counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from analyze_snapshots import MinuteRVAnalyzer, RollingRVAnalyzer, timestamp_kst
@@ -174,7 +174,7 @@ class Dashboard(tk.Tk):
         self.decision_text = "중립/관찰"
         self.latest_row = self.fast_result = self.core_result = self.flow_result = None
         self.signal_result = None
-        self.alert_engine = AlertEngine(self.extra_settings.rules)
+        self.alert_engine = Dashboard._configured_alert_engine(self)
         self.notifier = WindowsNotifier(self.extra_settings)
         self.foreign_trackers = {name: ForeignFlowTracker(name, self.extra_settings) for name in ("3y", "10y")}
         self.curve_tracker = CashCurveTracker()
@@ -212,16 +212,28 @@ class Dashboard(tk.Tk):
             self.flow_history = None
             self.flow_catchup_end = history.path.stat().st_size
 
+    def _configured_alert_engine(self):
+        rules=self.extra_settings.rules
+        if self.settings.stability.enabled:
+            c=self.settings.stability
+            rules=tuple(replace(r,confirmation_seconds=max(r.confirmation_seconds,c.alert_min_confirmation_seconds),
+                                cooldown_seconds=max(r.cooldown_seconds,c.alert_min_cooldown_seconds)) for r in rules)
+        return AlertEngine(rules,max_gap_seconds=self.settings.data.max_gap_seconds)
+
     def _alert_summary(self) -> str:
         enabled = sum(rule.enabled for rule in self.extra_settings.rules)
-        return f"알림 {enabled}개 | 조건 미설정" if not enabled else f"알림 {enabled}개 감시 중"
+        if not enabled:return "알림 0개 | 조건 미설정"
+        if self.settings.stability.enabled:
+            c=self.settings.stability
+            return f"알림 {enabled}개 | 최소 확인 {c.alert_min_confirmation_seconds}초 · 재알림 {c.alert_min_cooldown_seconds}초"
+        return f"알림 {enabled}개 감시 중"
 
     def open_alert_editor(self) -> None:
         AlertEditor(self)
 
     def reload_alerts(self) -> None:
         self.extra_settings = load_extra_settings(EXTRA_SETTINGS_PATH)
-        self.alert_engine = AlertEngine(self.extra_settings.rules)
+        self.alert_engine = Dashboard._configured_alert_engine(self)
         self.notifier = WindowsNotifier(self.extra_settings)
         self.alert_status.config(text=self._alert_summary(), fg=ACCENT)
 
@@ -326,7 +338,7 @@ class Dashboard(tk.Tk):
     def _flow_text(self) -> str:
         if not self.flow_result:
             return "호가잔량 압력: 데이터 대기"
-        return (f"호가잔량 압력(체결흐름 아님): 3Y {float(self.flow_result['3y_score']):+.3f} | "
+        return (f"호가잔량 압력(시장 참고 · 진입 신호 아님): 3Y {float(self.flow_result['3y_score']):+.3f} | "
                 f"10Y {float(self.flow_result['10y_score']):+.3f} | "
                 f"상대 {float(self.flow_result['relative_score']):+.3f} | {self.flow_result['state']}")
 
@@ -455,6 +467,13 @@ class Dashboard(tk.Tk):
 
     def _decision_text(self) -> str:
         rv = self.settings.rv
+        detail=getattr(self.signal_result,"stability",None)
+        if detail is not None:
+            phase=detail["phase"]
+            if phase=="active":
+                valid="진입 관찰창 유효" if detail["entry_allowed"] else "신규 진입 보류"
+                return f"{detail['text']} | {valid} | 연구용"
+            return f"{detail['text']} | {detail['source_quality']}"
         fast, core = self.fast_result, self.core_result
         if not fast or int(fast["samples"]) < rv.fast_event_window:
             samples = 0 if not fast else int(fast["samples"])
@@ -590,6 +609,17 @@ class Dashboard(tk.Tk):
             self.single_hedge.config(text=f"개별 BPV 미연결/입력 오류: {exc}")
 
     def _render_basket_basis(self, row, fresh):
+        # Heavy cash/RP calculations are only needed when this page is visible.
+        # Every stale path still clears the previous display.
+        if fresh and hasattr(self,"notebook") and hasattr(self,"curve_bond"):
+            if self.notebook.index(self.notebook.select())!=4:return
+            signature=(row["timestamp_utc"],self.hedge_face_eok.get(),self.curve_bond.get(),
+                       self.curve_tenor.get(),self.curve_mode.get(),self.curve_side.get(),
+                       int(datetime.now(timezone.utc).timestamp()))
+            if getattr(self,"_basis_render_signature",None)==signature:return
+            self._basis_render_signature=signature
+        else:
+            self._basis_render_signature=None
         Dashboard._render_single_hedge(self, row, fresh)
         Dashboard._render_curve_hedge(self, row, fresh)
         if not hasattr(self, "basket_basis"):
@@ -710,6 +740,14 @@ class Dashboard(tk.Tk):
                                                        rv.fast_event_window, "이벤트"))
                 self.core_rv.config(text=self._rv_text(f"주 RV (완료 {rv.core_minutes}분)", self.core_result,
                                                        rv.core_minutes, "분"))
+                if hasattr(self,"stable_detail"):
+                    d=getattr(self.signal_result,"stability",None)
+                    if not fresh or not d:self.stable_detail.config(text="데이터 대기 / 시간창 미사용")
+                    elif d["state"]:
+                        self.stable_detail.config(text=f"목표 RV {d['target']:.4f} | 중단 RV {d['stop']:.4f} | "
+                                                  f"목표까지 비용 차감 거리 {d['net_target_distance']:+.4f}pt\n"
+                                                  f"상태 시작 {d['activated_at']} | {d['source_quality']} | 실제 포지션 아님")
+                    else:self.stable_detail.config(text=f"{d['text']} | 완료 구간 {d['completed_buckets']}/{d['required_buckets']} | {d['source_quality']}")
                 self.decision.config(text=self._decision_text() if fresh else "데이터 준비/지연: 현재 신호 사용 금지",
                                      fg=ACCENT if fresh else WARN)
                 self.flow.config(text=self._flow_text())
@@ -766,6 +804,7 @@ class Dashboard(tk.Tk):
         self.curve_position.config(text="현물 RTD 데이터 대기")
         self.curve_trend.config(text="5·15분 변화: 기준 데이터 대기")
         self._render_overview(None, False)
+        if hasattr(self,"stable_detail"):self.stable_detail.config(text="유효 데이터 대기")
         Dashboard._render_basket_basis(self, None, False)
 
 
