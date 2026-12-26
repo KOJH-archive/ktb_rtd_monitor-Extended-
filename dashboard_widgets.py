@@ -126,9 +126,9 @@ def build_dashboard(view):
     notebook.pack(fill="both", expand=True)
     view.notebook = notebook
     pages = []
-    for title in ("금리차 위치", "외국인 수급", "변동성 · 위험", "호가 · 비용"):
+    for title in ("금리차 위치", "외국인 수급", "변동성 · 위험", "호가 · 비용", "현선물 베이시스"):
         pages.append(scroll_page(notebook, title))
-    curve_page, foreign_page, risk_page, book_page = pages
+    curve_page, foreign_page, risk_page, book_page, basis_page = pages
 
     curve = panel(curve_page, "현물 10년 − 3년 금리차", "최근 체결수익률 차이 · bp · 수집시각 기준")
     curve.pack(fill="x")
@@ -200,8 +200,14 @@ def build_dashboard(view):
     view.cost = row_label(detail, "비용필터: 대기", size=9)
     view.basis = row_label(detail, "수동 적정가: 미설정", size=9)
 
+    arb = panel(basis_page, "결제 바스켓 · RP 현선물 모델", "실행 가능 호가·계약월·원천시각·만기 자금조달 필요")
+    arb.pack(fill="x")
+    view.basket_basis = row_label(arb, "바스켓/RP 데이터 미연결", size=11)
+    row_label(arb, "모델 환산 괴리 및 1차 델타 헤지 액면입니다. 확정 차익/자동 주문 아님.\n"
+                  "원천 호가·RP가 지연되거나 계약월이 불일치하면 계산을 차단합니다.", size=9, color=MUTED)
     footer = tk.Frame(shell, bg=BG)
     footer.pack(fill="x", pady=(8, 0))
     view.alert_status = text(footer, view._alert_summary(), 9, ACCENT)
     view.alert_status.pack(side="left", fill="x", expand=True)
     text(footer, "의사결정 지원  ·  자동 주문 없음", 9, MUTED).pack(side="right")
+
