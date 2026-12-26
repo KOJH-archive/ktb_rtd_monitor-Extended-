@@ -84,6 +84,8 @@ def evaluate_single_bonds(snapshot, master=None, face_eok=1, quote_max_age=3):
     fbpv = bpv(lambda rate: standard_price(c["tenor"], rate), y)
     rows = []
     benchmarks = benchmark_codes(master, local)
+    if master.get("benchmark_mode")=="auto_active" and snapshot.get("benchmark_version")!=master.get("benchmark_version"):
+        raise ValueError("benchmark rollover version mismatch; await new quotes")
     for code in eligible_codes(master, contract, local):
         try:
             bond = master["bonds"][code]
