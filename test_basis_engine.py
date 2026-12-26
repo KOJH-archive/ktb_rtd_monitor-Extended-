@@ -33,7 +33,12 @@ class BasisTests(unittest.TestCase):
         self.assertAlmostEqual(forward_dirty(b,date(2026,12,9),date(2026,12,10),102,0,0),100)
     def test_actual_baskets_and_bounds(self):
         for c in MASTER_DATA["contracts"]:
-            x=evaluate(sample(contract=c))
+            raw=sample(contract=c)
+            if c.endswith("2612"):
+                raw["timestamp"]="2026-12-14T01:00:00+00:00"; raw["spot_settlement"]="2026-12-14"
+                raw["future"]["timestamp"]=raw["timestamp"]
+                for b in raw["bonds"].values(): b["timestamp"]=b["funding_timestamp"]=raw["timestamp"]
+            x=evaluate(raw)
             self.assertGreaterEqual(x["upper"],x["lower"])
             self.assertGreater(x["short_capacity"],0)
             self.assertTrue(all(b["hedge_face"]>0 for b in x["detail"]))
