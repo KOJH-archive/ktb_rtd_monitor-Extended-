@@ -27,7 +27,9 @@ def joined(cash_rows, futures_rows, master):
             prev_c=u; latest[pending["contract"]]=pending; pending=next(it,None)
         for tenor in ("3y","10y"):
             contract=str(row.get(tenor+"_contract","")).strip()
-            if contract not in latest: continue
+            if contract not in latest:
+                yield {"timestamp":row["timestamp_utc"],"contract":contract or "unmapped_"+tenor}
+                continue
             try: yield bind_future(latest[contract],row,master)
             except (ValueError,KeyError,TypeError):
                 # Retain failed observation so replay cannot bridge it.
@@ -103,7 +105,9 @@ def replay(rows, master, *, horizon, cost_ticks, reserve_ticks, min_edge_ticks,
         if "entry" in state:
             results.append(dict(contract=c,status="unresolved_end",entry_time=state["entry"]["timestamp"],direction=state["direction"]))
     summary=dict(counts);closed=[r for r in results if r["status"]=="closed"]
-    summary.update(closed=len(closed),unresolved=len(results)-len(closed),
+    summary.update(status="no_valid_observations" if not counts["valid"] else ("unresolved_positions" if len(results)>len(closed) else "research_only"),
+                   valid=counts["valid"],invalid=counts["invalid"],
+                   closed=len(closed),unresolved=len(results)-len(closed),
                    closed_net_krw=sum(r["net_krw"] for r in closed),
                    win_rate=sum(r["net_krw"]>0 for r in closed)/len(closed) if closed else None)
     return results,summary
