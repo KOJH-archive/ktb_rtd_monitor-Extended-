@@ -1,5 +1,9 @@
 # KTB Excel RTD Monitor
 
+## 안정형 트레이딩 관찰 프로필
+
+[신호 변동 억제·비용 기준·동일 데이터 비교 백테스트](docs/STABLE_SIGNAL_PROFILE.md). 기본 settings에서 5초 완료 구간·30초 중앙값·30초 확인·90초 최소 유지·120초 재진입 대기를 사용. 실제 체결/수익 보장 아님. 기존 설정 파일은 stability 섹션만 병합하여 개인 설정 유지.
+
 ## 자동 지표물 롤오버
 
 [자동 갱신 및 BenchmarkRTD 최초 1회 연결](docs/BENCHMARK_AUTO_ROLL.md). 지표 별칭의 실제 종목/ISIN이 변경되면 두 번 연속 검증 후 새 버전의 호가로 헤지 BPV와 계약수 재계산. 자동 mode 기본 launcher: 현물_BPV_시작.bat. 원천 정보 미확인 시 자동 지표 차단.
