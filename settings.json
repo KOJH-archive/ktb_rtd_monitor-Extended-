@@ -39,5 +39,22 @@
   "execution": {
     "min_edge_to_roundtrip_cost": 1.25,
     "extra_roundtrip_cost_points": 0.0
+  },
+  "stability": {
+    "enabled": true,
+    "decision_seconds": 5,
+    "smooth_seconds": 30,
+    "fast_reference_seconds": 300,
+    "entry_confirm_seconds": 30,
+    "exit_confirm_seconds": 15,
+    "min_hold_seconds": 90,
+    "max_hold_seconds": 600,
+    "cooldown_seconds": 120,
+    "entry_valid_seconds": 15,
+    "fast_entry_z": 1.0,
+    "stop_sigma": 1.0,
+    "require_verified_book": false,
+    "alert_min_confirmation_seconds": 10,
+    "alert_min_cooldown_seconds": 120
   }
 }
