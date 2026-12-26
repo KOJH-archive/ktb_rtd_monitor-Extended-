@@ -1,0 +1,76 @@
+# KTB Curve Lab — 독립 실전 연구용 (PAPER ONLY)
+
+기존 Excel RTD 수집기/대시보드/주문 코드는 변경하지 않는다. 이 폴더는 별도의
+64비트 Python 환경에서 기존 1초 로그를 읽는다. 실제 데이터로 검증하기 전에는
+매매 추천 또는 무위험 차익거래로 간주하지 않는다.
+
+## 실행 (Windows)
+프로젝트 루트에서 Python 3.10 이상 64비트 및 Tk 설치 후:
+```bat
+py -3 -m venv .curve-venv
+.curve-venv\Scripts\python -m pip install -r curve_lab\requirements.txt
+.curve-venv\Scripts\python -m curve_lab.dashboard
+```
+별도 창에서 선물 `data/snapshots_enhanced.csv` (실제 수집 경로에 맞게 선택),
+현물 `data/basis_hedge_cash.jsonl`, 현재 `basis_baskets.json`, 기존
+`data/benchmark_versions` 폴더를 선택한다. 설정은 `curve_lab/config.example.json`
+복사 후 실제 수수료 및 보수적 미체결/슬리피지/차입 비용 유보액을 입력한 파일을 선택.
+원본 RTD 필드 중 계약 코드, source timestamp, firm, 가격 및 호가 잔량은 필수.
+GUI는 1초마다 새로 추가된 행만 읽으며 30초 완료 봉 단위 판단. 파일 교체/회전,
+새 종목 마스터 변경 시 재시작. 로그 지연 시 표시되며 새 봉이 없으면 신호를 갱신하지
+않는다. 여러 거래일을 담은 로그도 처리 가능하지만 최초 로딩은 전체 로그를 읽는다.
+기본 설정 비용 null이면 관찰만, 페이퍼 진입 불가. 0은 명시적 실제 비용이 없는
+연구 시나리오일 때만 사용 (비용 누락 금지).
+
+## 7개 독립 포트폴리오
+- 3F10F_DV01: 3년/10년 표준채 수익률, 현재 가격의 대칭 1bp BPV로 수량 산정.
+- 3F10F_MINVAR: 과거 수익률 변화의 공분산/분산 beta로 최소분산 헤지
+  (분산과 방향 가드, 잔여 평행 BPV 제한 유지).
+- 2s3s5s_FLY / 3s5s10s_FLY: 현재 실제 잔존만기를 사용, 날개/Belly signed BPV로
+  평행 및 선형 기울기 노출 0을 목표로 정수 현물 lot 최적화.
+- C3_F3 / C5_F3 / C10_F10: 지표 현물 한 종목과 선물 한 종목의 BPV 중립 근사.
+  실제 현물 액면 및 선물 계약 수, 방향, 잔여 리스크, 호가 비용. 5년–3선은
+  커브 불일치가 남는다. 선물 만기 정산수익률과 현물 지표수익률의 상대가치이며
+  만기 수렴 보장/법적 무위험 arbitrage가 아니다.
+
+### 모형
+실제 dirty mid 및 쿠폰 날짜를 이용한 로그선형 할인곡선 bootstrap(4개 지표물)
+→ zero/forward 금리, fixed-decay Nelson–Siegel 설명용 level/slope/curvature
+→ 최근 과거 120개 완료 봉의 금리 변화 PCA(추정된 PC1~4, 명칭 강제하지 않음).
+PCA node exposure는 지표 YTM 기준 근사치이며 정확한 key-rate duration/선물
+정산 바스켓의 key-rate sensitivity가 아니다. 5bp 독립 leg 스트레스, 10bp
+평행·steepening·twist 및 총/순 BPV 제약 표시. 현물 coupon/settlement는 실제 마스터
+및 버전 이력 기반. 4개 지표물만으로 단기곡선이나 모든 구간을 정확히 식별할 수
+없어 첫 구간 forward를 상수로 둔다.
+
+시뮬레이션: 과거 봉만으로 평균/표준편차와 AR(1) 반감기 산정. 현재 BPV/헤지 수량
+고정한 스프레드의 z-score, 목표까지 거리(1차 BPV 환산), bid/ask 왕복 교차비용,
+명시적 수수료 및 패키지 reserve. 목표순거리 추정값은 예상 확정수익금이 아님.
+2봉 연속 같은 방향·정수수량, 1.5배 비용 문턱, 반감기 제한, 네트 BPV/스트레스,
+매수매도 호가 잔량, 현물 신규공매 시 차입잔량 확인. 다음 완료 봉에서 재확인 후
+가상 진입, 목표/손절/최대보유 후 다음 봉 청산; 기본 최소 2분 보유(손절 예외),
+2분 cooldown. 잔량 부족 청산, 데이터 누락/롤/세션 경계는 unresolved로 별도 표시하고
+해당 전략 추가 진입 차단. 미결/미해결은 청산 손익에서 제외하되 반드시 별도 집계.
+같은 시각 모든 leg가 체결되었다는 낙관적인 가정과 1초 snapshot 사이 주문/체결
+불확실성이 존재한다. 5호가 전체 체결 시뮬레이션이나 주문 우선순위, 부분체결,
+실제 RP 조달·헤어컷·증거금·결제 및 대차 수수료의 계약별 경로는 포함하지 않는다.
+현물/선물이 섞인 포지션은 당일 연구만; 당일 청산이 확인되지 않으면 unresolved.
+
+## 리플레이
+```bat
+.curve-venv\Scripts\python -m curve_lab.cli --futures data\snapshots_enhanced.csv --cash data\basis_hedge_cash.jsonl --archive data\benchmark_versions --config curve_lab\config.example.json --output curve_report.json
+```
+선물만 있어도 두 선물 전략 가능. 실데이터 정렬/시간대 유지. 과거 행을 수정하지
+않고 순차적으로 처리. 완료 마지막 봉/불완전 마지막 봉 구분, future cash join 금지.
+JSON 결과에서 strategy별 청산손익, 미해결, 종결 건수, 승률, 실현 drawdown, 거래
+단위 bid/ask 기록 및 현재 후보. 독립 가상 포트폴리오이므로 손익을 합산하지 말 것.
+실전 전 최소 여러 거래일 walk-forward replay, 거래비용 증가 스트레스, 만기 교체일,
+시장 이벤트별 결과, 미해결 건 및 실제 fill 비교 필요. 본 모형의 기본값은 검증 전
+연구값이며 실데이터 최적값이 아니다. 외국인 거래 주체나 전략은 호가만으로 식별 불가.
+
+## 학술 기반
+- Litterman & Scheinkman (1991), Common Factors Affecting Bond Returns.
+- Diebold & Li (2006), Forecasting the Term Structure of Government Bond Yields.
+- MIT Sloan 15.433 Investments, Fixed Income: Duration and Convexity.
+- Duffie & Kan (1996), A Yield-Factor Model of Interest Rates (추후 affine factor 모델 참고;
+  이 버전에서 해당 모형을 직접 보정한 것은 아님).
