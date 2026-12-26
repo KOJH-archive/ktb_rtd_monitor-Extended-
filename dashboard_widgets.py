@@ -152,10 +152,11 @@ def build_dashboard(view):
     hedge = panel(risk_page, "03  DV01 헤지 · 한도")
     hedge.grid(row=1, column=0, columnspan=2, sticky="ew", pady=8)
     view.risk = row_label(hedge, view._risk_text(), size=10)
-    signal = panel(risk_page, "04  상대가격 이탈 관측", "빠른 창은 이벤트 수, 주 창은 완료된 분 수입니다.")
+    signal = panel(risk_page, "04  상대가격 이탈 관측", "안정형 판단은 5초 완료 구간·고정 목표 기준; 기존 Z-score는 참고")
     signal.grid(row=2, column=0, columnspan=2, sticky="ew")
     view.fast_rv = row_label(signal, "빠른 RV: 대기", size=10)
     view.core_rv = row_label(signal, "주 RV: 대기", size=10, bold=True)
+    view.stable_detail = row_label(signal, "안정형 RV 상태: 준비 중", size=10, color=ACCENT, bold=True)
     view.window_note = row_label(signal, "60분 기준은 장중 관측용이며 수일·수주 적정가 기준은 없습니다.", size=9, color=MUTED)
 
     flow = panel(foreign_page, "외국인 관측 가격대", "누적 매수·매도 증가량에 당시 체결가를 결합한 추정치입니다.")
