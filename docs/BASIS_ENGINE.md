@@ -58,3 +58,11 @@ basis_config.example.json을 data/basis_config.json으로 복사하여 실제 ro
 신호 후 다음 관측에서 재검증해 1계약을 진입, 당시 산출한 개별 채권 델타 액면을 고정해 보유. 정해진 초 후 두 leg 청산 호가로 현금 P&L 계산, 잔량/대차 가능액 검증, 추가비용 공제. 위험 준비금은 진입 필터이지 실현 비용은 아님. 동일 현물 결제일의 intraday 거래만 지원(실제 intraday 회전 수수료/자금비용은 cost에 포함). 다일 carry 보유/만기 정산은 별도 실제 fixing 및 원리금·RP cashflow 원장 필요. 누락/잔량 부족/미청산은 unresolved, 해당 계약 신규 진입 차단; 보고서 closed_net_krw는 완료 거래만의 손익이며 전체 포트폴리오 수익 아님. 두 레그 동시 체결과 부분체결, 실제 latency, 현물 거래단위 라운딩, slippage, 마진/증거금·자금 한도, 불확실한 대차 회수 위험은 미구현.
 
 검증: 합성 데이터와 기존 단위/안전 테스트. 실시간 CHECK 또는 역사적 바스켓·RP 원시데이터 없음; 실데이터 성과 보고는 아직 불가능. 사용자는 위 입력 규격의 실제 데이터 수집/내보내기가 필요하다.
+
+### 만기보유 시나리오 (별도)
+
+basis_settlement.py는 실제 공식 최종결제가격 및 결제일에 청산하는 각 현물채권의 실제 양방향 dirty/clean/yield 호가를 별도 입력받아 만기보유 시나리오를 계산한다. 입장 당시 계약별 델타 헤지액면을 유지하며, 결제일까지 고정 RP/헤어컷/대차 및 쿠폰 미래가치, 선물 진입가-공식 결제가, 명시된 총 추가비용과 증거금 자금비용을 합산한다. 공식 최종가격을 모델값으로 대체하지 않으며, 출처 및 검증 플래그가 필요하다. 수수료/담보 변동, 마진콜 및 실제 현금원장, 실제 레그 체결 여부는 미검증이므로 확정 실현손익이 아닌 시나리오다.
+
+    python basis_settlement.py --entry ENTRY.json --final FINAL.json --direction short_future --cost-ticks COST --margin-cost-krw COST_KRW --output NEW.json
+
+ENTRY는 future 포함 evaluate용 완전한 JSON 객체. FINAL은 contract, timestamp, cash_settlement_date, official_final_price, final_price_timestamp, official_source, official_verified(true), bonds(종목별 timestamp, firm, quote_kind, bid, ask, bid_face, ask_face) 포함. 공식 최종결제가와 실제 청산호가가 없는 경우 실행하지 않는다.
