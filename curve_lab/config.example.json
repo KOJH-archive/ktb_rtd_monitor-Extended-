@@ -1,0 +1,22 @@
+{
+  "bar_seconds": 30,
+  "training_bars": 120,
+  "entry_z": 2.0,
+  "exit_z": 0.5,
+  "confirm_bars": 2,
+  "min_hold_bars": 4,
+  "max_hold_bars": 40,
+  "cooldown_bars": 4,
+  "max_half_life_bars": 40.0,
+  "futures_10y_contracts": 3,
+  "belly_bpv_krw": 100000.0,
+  "cash_lot_krw": 100000000,
+  "max_gross_bpv_krw": 1000000.0,
+  "max_parallel_bpv_krw": 40000.0,
+  "max_stress_loss_krw": 3000000.0,
+  "stop_loss_krw": 500000.0,
+  "cost_multiple": 1.5,
+  "futures_roundtrip_fee_krw": null,
+  "cash_roundtrip_fee_per_eok_krw": null,
+  "package_reserve_krw": null
+}
