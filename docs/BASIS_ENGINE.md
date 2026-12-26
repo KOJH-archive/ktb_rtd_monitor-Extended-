@@ -4,13 +4,15 @@
 
 ## 계약과 방법론
 
-2027년 3월/6월물 3Y,10Y 결제기준채권은 basis_baskets.json에 계약월별로 등록했다. 실제 지정 종목/쿠폰은 2026-09-15, 12-15 KRX 발표 보도 기반이다:
+2026년 12월물 및 2027년 3월/6월물 3Y,10Y 결제기준채권은 basis_baskets.json에 계약월별로 등록했다. 실제 지정 종목/쿠폰은 2026-06-16, 09-15, 12-15 KRX 발표 보도 기반이다:
+- https://www.krx.co.kr/contents/OPN/01/01040501/OPN01040501.jsp
+- https://open.krx.co.kr/contents/OPN/01/01040503/OPN01040503.jsp
 - https://www.hankyung.com/article/2026091560646
 - https://www.seoulfn.com/news/articleView.html?idxno=645857
 - https://global.krx.co.kr/contents/GLB/02/0201/0201040501/GLB0201040501.jsp
 - https://main.krxverse.co.kr/krx-academy/derivative/easytoknow
 
-만기일의 10일, 정규 세 번째 화요일 및 익일 결제일은 정규 일정 기준으로 설정했으며 거래소 공식 공휴일·채권 원리금 일정 검증은 운용 전 필요하다. 이전 계약은 당시 지정 바스켓과 상장/거래/결제일을 별도 마스터로 추가한다. 연속 심볼을 계약월로 추정하지 않는다.
+채권의 만기일·ISIN은 KRX 및 공개 채권 기본정보를 교차 확인했다. 정규 세 번째 화요일 및 익일 결제일은 정규 일정 기준으로 설정했으며 거래소 공식 공휴일·채권 원리금 일정 검증은 운용 전 필요하다. 이전 계약은 당시 지정 바스켓과 상장/거래/결제일을 별도 마스터로 추가한다. 연속 심볼을 계약월로 추정하지 않는다.
 
 채권 1개당:
 - clean price는 실제 경과이자를 더해 dirty price로 변환한다. yield_pct는 호가 방향별 수익률을 반기복리 및 첫 이자기간 단리 일할 방식으로 환산.
@@ -28,7 +30,7 @@
 기존 workbook에 BasisRTD 시트를 만들고 다음 명령으로 생성한 빈 템플릿을 A1부터 붙여넣는다:
     .\.venv32\Scripts\python.exe basis_rtd_collector.py --template basis_rtd_template.csv
 
-템플릿은 실제 채권코드와 계약월만 채움. 나머지는 CHECK/코스콤 또는 내부 시장데이터의 RTD 필드/실행 가능한 RP 약정과 연결해야 한다. 벤더 필드 ID는 미확인이라 임의 생성하지 않았다.
+템플릿은 실제 채권코드와 계약월만 채움. 만료 계약의 행은 실시간 시트에서 비워둔다. 나머지는 CHECK/코스콤 또는 내부 시장데이터의 RTD 필드/실행 가능한 RP 약정과 연결해야 한다. 벤더 필드 ID는 미확인이라 임의 생성하지 않았다.
 
 - contract: KTB3F2703 등 거래소 계약월 명칭. bond_code: 26-5 등 종목.
 - spot_settlement: 해당 현물 결제일 YYYY-MM-DD.
