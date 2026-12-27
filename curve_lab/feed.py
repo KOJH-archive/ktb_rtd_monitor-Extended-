@@ -107,6 +107,21 @@ def assemble(old,s,latest,base,archive,lot,allow_unverified):
     quote.update(partial)
     return quote
 
+def master_observation(row):
+    """Master-only values intentionally separate from verified instrument Quote."""
+    if row.get("source")!="checkexpert_excel_master":return None
+    fields=["cash_3y_yield_pct","cash_5y_yield_pct","cash_10y_yield_pct","cash_3s5s_bp",
+            "cash_5s10s_bp","cash_spread_bp","cash_3s5s10s_belly_bp","futures_yield_spread_bp",
+            "f3_contracts_per_f10_bpv_proxy","read_span_ms"]
+    for k in FUT:
+        t=k[1:]+"_"
+        fields.extend(t+x for x in ("trade_price","weighted_obi","count_imbalance","foreign_net","standard_bpv_krw","cash_minus_futures_yield_bp"))
+    out={"status":"observation_only","source_time_verified":False}
+    for k in fields:
+        try:out[k]=n(row[k])
+        except (ValueError,KeyError,TypeError):out[k]=None
+    return out
+
 def bars(futures,cash,base,archive,seconds,lot,allow_unverified=False,max_close_age=3):
     """Last real row of completed wall-clock bar, known only at following observation.
     Cash asof the selected futures row; version history required on new mappings.
@@ -126,5 +141,5 @@ def bars(futures,cash,base,archive,seconds,lot,allow_unverified=False,max_close_
                     if prev_c and u<prev_c:raise ValueError("nonmonotonic cash data")
                     prev_c=u;latest[p["contract"]]=p;p=next(it,None)
                 quote=assemble(old,s,latest,base,archive,lot,allow_unverified)
-            yield dict(bucket=bucket,timestamp=s,available_at=t,quotes=quote)
+            yield dict(bucket=bucket,timestamp=s,available_at=t,quotes=quote,master_observation=master_observation(old) if idx==bucket+1 and 0<=(bucket+1)*seconds-s.timestamp()<=max_close_age else None)
         old=row;bucket=idx

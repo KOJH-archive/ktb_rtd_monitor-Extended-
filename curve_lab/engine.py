@@ -303,7 +303,7 @@ class Lab:
             if curve and "quantities" in s.latest:
                 s.latest["zero_curve_risk"]=portfolio(s.keys,s.latest["quantities"],vec,curve["maturities"])
         self.latest=dict(timestamp=t.isoformat(),available_at=bar["available_at"].isoformat(),
-                         curve=curve,pca=factors,quotes={k:{"code":v.code,"yield_pct":v.y,"bpv_krw":v.bpv,"verified":v.verified} for k,v in q.items()},
+                         master_observation=bar.get("master_observation"),curve=curve,pca=factors,quotes={k:{"code":v.code,"yield_pct":v.y,"bpv_krw":v.bpv,"verified":v.verified} for k,v in q.items()},
                          book_flow={k:book_flow(q[k]) for k in FUT if k in q},
                          key_rate_vectors=vec,
                          basket_rp={k:q[k].basis for k in FUT if k in q},

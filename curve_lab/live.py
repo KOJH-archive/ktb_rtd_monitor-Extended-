@@ -4,7 +4,7 @@ import csv,json
 from collections import deque
 from pathlib import Path
 from basis_engine import dt
-from curve_lab.feed import assemble
+from curve_lab.feed import assemble,master_observation
 
 class Tail:
     def __init__(self,path):
@@ -54,5 +54,5 @@ class LiveFeed:
                 if idx==self.bucket+1 and 0<=(self.bucket+1)*self.cfg.bar_seconds-s.timestamp()<=3:
                     quotes=assemble(self.old,s,self.latest,self.master,self.archive,self.cfg.cash_lot_krw,False)
                 self.watermark=s
-                yield dict(bucket=self.bucket,timestamp=s,available_at=t,quotes=quotes)
+                yield dict(bucket=self.bucket,timestamp=s,available_at=t,quotes=quotes,master_observation=master_observation(self.old) if idx==self.bucket+1 and 0<=(self.bucket+1)*self.cfg.bar_seconds-s.timestamp()<=3 else None)
             self.old=row;self.bucket=idx

@@ -127,3 +127,39 @@ Kalman 상태/노이즈 파라미터도 연구값이며 실제 국내 시장 보
 BIS, Margin leverage and vulnerabilities in US Treasury futures (2023)
 (미국 시장의 RP 및 증거금 리스크 참고, 한국 전략의 직접 증거 아님);
 Stanford MS&E 444 Kalman Filtering-EM Algorithm 강의자료(재귀 상태 추정).
+
+## 2026-12-28: 사용자 Excel 마스터 직접 연결
+첨부: `국채선물 호가창.xlsx` (CheckExpert RTD, `Sheet1` 및 `추가RTD`).
+이 파일을 Excel에서 먼저 열고 RTD 로그인/실시간 표시를 확인한다.
+`master_rtd_start.bat`을 실행해 해당 파일을 선택하고 **1초 수집 시작**.
+같은 이름의 엑셀이 중복으로 열려 있으면 정확한 경로 지정 필요.
+마스터 파일은 절대 수정/저장하지 않는다. 실제 수식 매핑을 연결 시 및 30초마다
+검사하고 다른 필드/심볼/시트 구조면 중단한다. GUI 및 로그는 로컬 관찰값이며
+Excel 자동 갱신 또는 캐시값의 진짜 장 시각을 보장하지 않는다.
+기존 `curve_lab_start.bat`은 고급 위험/백테스트용. 신규 마스터 CSV
+`data/master_rtd_YYYYMMDD.csv`를 연결하면 Excel 마스터 관찰 탭을 별도로 표시한다.
+이전 수집기의 기존 CSV 형식은 그대로 둔다.
+
+| 데이터 | 3년 | 10년 |
+|---|---|---|
+| 매도 5단계 건수/잔량/가격 | B2:D6 | J2:L6 |
+| 매수 5단계 가격/잔량/건수 | D7:F11 | L7:N11 |
+| 체결가 | G2 | O2 |
+| 현물 수익률 | 추가RTD!B1 | 추가RTD!B2 |
+| 외국인 누적 매수/매도 | 추가RTD!B3:B4 | 추가RTD!B7:B8 |
+| 선물 수익률 | 추가RTD!B6 | 추가RTD!B10 |
+
+현물 5년 수익률: 추가RTD!B11. 신규 화면에서 현물 3s5s/5s10s/3s10s 및
+명목만기 가중 3s5s10s belly, 선물 표준채 BPV 비율, 잔량 OBI 및 건수 OBI,
+외국인 누적 순매수 표시. 외국인 합산 집계는 주문별 실시간 거래 주체가 아니다.
+RTD의 KBFA020/KXFA020은 원본 토픽 그대로 보존하며 정확한 만기월을 추정하지 않는다.
+실제 국고채 BPV, 바스켓 RP, 12개 가상 매매 전략의 검증에는 추가로 실제
+종목코드/결제월/쿠폰/호가/원천시각/firm/대차/RP 등 필요.
+해당 필드가 없으면 거래 전략에 관찰값을 넘기지 않는다.
+
+직접 수집 명령 (GUI 없이):
+```bat
+python -m curve_lab.master_rtd --workbook "C:\path\국채선물 호가창.xlsx" --log-dir data
+```
+xlwings+pywin32 및 Windows Desktop Excel 필요. 별도 GUI 없이 CLI와 GUI를 동시에
+같은 로그 경로로 실행하지 말 것. 서로 다른 출력 경로 사용.

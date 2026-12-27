@@ -42,6 +42,8 @@ def main():
     tabs.add(risk_tab,text="금리곡선 / KRD");tabs.add(carry_tab,text="RP / 현선물 괴리");tabs.add(detail_tab,text="선택 전략 상세")
     canvas=tk.Canvas(risk_tab,height=210,bg="#fbfcfd",highlightthickness=0);canvas.pack(fill="both",expand=True)
     detail=tk.Text(detail_tab,height=12,font=("Consolas",10),wrap="word");detail.pack(fill="both",expand=True)
+    master_tab=ttk.Frame(tabs);tabs.add(master_tab,text="Excel 마스터 관찰")
+    master_text=tk.Text(master_tab,height=12,font=("맑은 고딕",10),wrap="word");master_text.pack(fill="both",expand=True)
     carry_text=tk.Text(carry_tab,height=12,font=("맑은 고딕",10),wrap="word");carry_text.pack(fill="both",expand=True)
     def redraw(*_):
         data=state.get("latest")
@@ -111,6 +113,8 @@ def main():
                            f(r.get("parallel_bpv")),f((s.get("zero_curve_risk") or {}).get("independent_node_5bp_krw")),f(c.get("total_krw")),f(s.get("net_target_distance_krw")),f(sums[name]["net_closed_krw"])))
                 if selection and table.exists(selection[0]):table.selection_set(selection[0])
                 elif table.get_children():table.selection_set(table.get_children()[0])
+                master_text.delete("1.0","end")
+                master_text.insert("end",json.dumps(data.get("master_observation") or {"status":"no master observation"},ensure_ascii=False,indent=2))
                 carry_text.delete("1.0","end")
                 for k,b in data.get("basket_rp",{}).items():
                     if b and b.get("status")=="available":
