@@ -126,9 +126,9 @@ def build_dashboard(view):
     notebook.pack(fill="both", expand=True)
     view.notebook = notebook
     pages = []
-    for title in ("금리차 위치", "외국인 수급", "변동성 · 위험", "호가 · 비용"):
+    for title in ("금리차 위치", "외국인 수급", "변동성 · 위험", "호가 · 비용", "현선물 베이시스"):
         pages.append(scroll_page(notebook, title))
-    curve_page, foreign_page, risk_page, book_page = pages
+    curve_page, foreign_page, risk_page, book_page, basis_page = pages
 
     curve = panel(curve_page, "현물 10년 − 3년 금리차", "최근 체결수익률 차이 · bp · 수집시각 기준")
     curve.pack(fill="x")
@@ -152,10 +152,11 @@ def build_dashboard(view):
     hedge = panel(risk_page, "03  DV01 헤지 · 한도")
     hedge.grid(row=1, column=0, columnspan=2, sticky="ew", pady=8)
     view.risk = row_label(hedge, view._risk_text(), size=10)
-    signal = panel(risk_page, "04  상대가격 이탈 관측", "빠른 창은 이벤트 수, 주 창은 완료된 분 수입니다.")
+    signal = panel(risk_page, "04  상대가격 이탈 관측", "안정형 판단은 5초 완료 구간·고정 목표 기준; 기존 Z-score는 참고")
     signal.grid(row=2, column=0, columnspan=2, sticky="ew")
     view.fast_rv = row_label(signal, "빠른 RV: 대기", size=10)
     view.core_rv = row_label(signal, "주 RV: 대기", size=10, bold=True)
+    view.stable_detail = row_label(signal, "안정형 RV 상태: 준비 중", size=10, color=ACCENT, bold=True)
     view.window_note = row_label(signal, "60분 기준은 장중 관측용이며 수일·수주 적정가 기준은 없습니다.", size=9, color=MUTED)
 
     flow = panel(foreign_page, "외국인 관측 가격대", "누적 매수·매도 증가량에 당시 체결가를 결합한 추정치입니다.")
@@ -200,8 +201,42 @@ def build_dashboard(view):
     view.cost = row_label(detail, "비용필터: 대기", size=9)
     view.basis = row_label(detail, "수동 적정가: 미설정", size=9)
 
+    single = panel(basis_page, "개별 채권 × 선물 BPV 헤지", "현물 액면 기준 · 종목별 독립 계산 · RP/나머지 바스켓 불필요")
+    single.pack(fill="x", pady=(0, 8))
+    controls = tk.Frame(single, bg=PANEL)
+    controls.pack(fill="x")
+    text(controls, "현물 액면 (억원)", 10).pack(side="left")
+    view.hedge_face_eok = tk.StringVar(master=view, value="1")
+    ttk.Entry(controls, textvariable=view.hedge_face_eok, width=10).pack(side="left", padx=8)
+    view.single_hedge = row_label(single, "개별 현물 및 선물 호가 대기", size=10)
+    row_label(single, "현물 매수 → 선물 매도 (역거래는 반대). 정수 계약수는 절대 잔여 BPV 최소화. "
+              "평행 금리변동 가정이며 커브/베이시스·RP 위험은 남습니다.", size=9, color=MUTED)
+
+    curve_risk = panel(basis_page, "지표물 · 커브 불일치 · 주문 티켓", "지표 별칭 2y/3y/5y/10y 자동 전환 또는 명시적 종목코드 · 키레이트 BPV 모형")
+    curve_risk.pack(fill="x", pady=(0, 8))
+    selectors = tk.Frame(curve_risk, bg=PANEL)
+    selectors.pack(fill="x")
+    view.curve_bond = tk.StringVar(master=view, value="3y")
+    view.curve_tenor = tk.StringVar(master=view, value="3y")
+    view.curve_mode = tk.StringVar(master=view, value="single")
+    view.curve_side = tk.StringVar(master=view, value="buy_cash")
+    for label,var,values in (("지표/종목",view.curve_bond,None),("기준선물",view.curve_tenor,("3y","10y")),
+                            ("헤지",view.curve_mode,("single","dual")),("방향",view.curve_side,("buy_cash","sell_cash"))):
+        text(selectors,label,9).pack(side="left",padx=(0,3))
+        widget=ttk.Entry(selectors,textvariable=var,width=9) if values is None else ttk.Combobox(selectors,textvariable=var,values=values,width=10,state="readonly")
+        widget.pack(side="left",padx=(0,8))
+    view.curve_detail = row_label(curve_risk,"지표물 및 선물 호가 대기",size=10)
+    ttk.Button(curve_risk,text="주문 티켓 저장 (전송 없음)",command=view._save_hedge_ticket).pack(anchor="w",pady=4)
+    row_label(curve_risk,"실제 주문 API 미연결. 티켓은 최신 실행 가능 잔량·위험 한도 충족 시에만 생성. 커브 보정치는 적정가/확정 수익 아님.",size=9,color=MUTED)
+
+    arb = panel(basis_page, "결제 바스켓 · RP 적정가 참고", "전체 바스켓 동시 거래 가정의 모형 비교 — 개별 채권 거래 신호 아님")
+    arb.pack(fill="x")
+    view.basket_basis = row_label(arb, "바스켓/RP 데이터 미연결", size=11)
+    row_label(arb, "모델 환산 괴리 및 1차 델타 헤지 액면입니다. 확정 차익/자동 주문 아님.\n"
+                  "원천 호가·RP가 지연되거나 계약월이 불일치하면 계산을 차단합니다.", size=9, color=MUTED)
     footer = tk.Frame(shell, bg=BG)
     footer.pack(fill="x", pady=(8, 0))
     view.alert_status = text(footer, view._alert_summary(), 9, ACCENT)
     view.alert_status.pack(side="left", fill="x", expand=True)
     text(footer, "의사결정 지원  ·  자동 주문 없음", 9, MUTED).pack(side="right")
+

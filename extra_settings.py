@@ -13,6 +13,7 @@ FEED_FIELDS = (
     "3y_futures_yield_pct", "10y_futures_yield_pct", "3y_trade_time", "10y_trade_time",
     "3y_foreign_time", "10y_foreign_time", "session_id", "3y_contract", "10y_contract",
     "cash_3y_bond", "cash_10y_bond",
+    "3y_book_time", "10y_book_time", "3y_book_firm", "10y_book_firm",
 )
 METRICS = {"futures_spread": "10년−3년 선물 체결가차 (pt)",
            "futures_yield_spread_bp": "10년−3년 선물 수익률 차 (bp)",
@@ -119,3 +120,4 @@ def parse_settings(raw: dict) -> ExtraSettings:
 
 def load_extra_settings(path: Path) -> ExtraSettings:
     return parse_settings(json.loads(path.read_text(encoding="utf-8")))
+

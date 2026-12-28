@@ -2,7 +2,7 @@ from __future__ import annotations
 import csv, json, math, os, tkinter as tk
 from collections import deque
 from time import perf_counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from analyze_snapshots import MinuteRVAnalyzer, RollingRVAnalyzer, timestamp_kst
@@ -14,6 +14,12 @@ from market_extensions import (AlertEngine, ForeignFlowTracker, WindowsNotifier,
 from signal_engine import SignalEngine, validated_row
 from curve_context import CashCurveTracker
 from cash_risk import load_cash_days, target_packages
+from basis_engine import evaluate, bind_future, latest_bundles, load_master, dt as basis_dt
+from single_bond_hedge import evaluate_single_bonds, benchmark_codes
+from benchmark_roll import live_master,resolve_code
+from curve_hedge import analyze as analyze_curve, optimize as optimize_curve, KEYS, risk_measure
+from order_ticket import build_ticket
+from tkinter import messagebox
 from dashboard_widgets import ACCENT, INK, MUTED, WARN, build_dashboard
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -168,7 +174,7 @@ class Dashboard(tk.Tk):
         self.decision_text = "중립/관찰"
         self.latest_row = self.fast_result = self.core_result = self.flow_result = None
         self.signal_result = None
-        self.alert_engine = AlertEngine(self.extra_settings.rules)
+        self.alert_engine = Dashboard._configured_alert_engine(self)
         self.notifier = WindowsNotifier(self.extra_settings)
         self.foreign_trackers = {name: ForeignFlowTracker(name, self.extra_settings) for name in ("3y", "10y")}
         self.curve_tracker = CashCurveTracker()
@@ -206,16 +212,28 @@ class Dashboard(tk.Tk):
             self.flow_history = None
             self.flow_catchup_end = history.path.stat().st_size
 
+    def _configured_alert_engine(self):
+        rules=self.extra_settings.rules
+        if self.settings.stability.enabled:
+            c=self.settings.stability
+            rules=tuple(replace(r,confirmation_seconds=max(r.confirmation_seconds,c.alert_min_confirmation_seconds),
+                                cooldown_seconds=max(r.cooldown_seconds,c.alert_min_cooldown_seconds)) for r in rules)
+        return AlertEngine(rules,max_gap_seconds=self.settings.data.max_gap_seconds)
+
     def _alert_summary(self) -> str:
         enabled = sum(rule.enabled for rule in self.extra_settings.rules)
-        return f"알림 {enabled}개 | 조건 미설정" if not enabled else f"알림 {enabled}개 감시 중"
+        if not enabled:return "알림 0개 | 조건 미설정"
+        if self.settings.stability.enabled:
+            c=self.settings.stability
+            return f"알림 {enabled}개 | 최소 확인 {c.alert_min_confirmation_seconds}초 · 재알림 {c.alert_min_cooldown_seconds}초"
+        return f"알림 {enabled}개 감시 중"
 
     def open_alert_editor(self) -> None:
         AlertEditor(self)
 
     def reload_alerts(self) -> None:
         self.extra_settings = load_extra_settings(EXTRA_SETTINGS_PATH)
-        self.alert_engine = AlertEngine(self.extra_settings.rules)
+        self.alert_engine = Dashboard._configured_alert_engine(self)
         self.notifier = WindowsNotifier(self.extra_settings)
         self.alert_status.config(text=self._alert_summary(), fg=ACCENT)
 
@@ -320,7 +338,7 @@ class Dashboard(tk.Tk):
     def _flow_text(self) -> str:
         if not self.flow_result:
             return "호가잔량 압력: 데이터 대기"
-        return (f"호가잔량 압력(체결흐름 아님): 3Y {float(self.flow_result['3y_score']):+.3f} | "
+        return (f"호가잔량 압력(시장 참고 · 진입 신호 아님): 3Y {float(self.flow_result['3y_score']):+.3f} | "
                 f"10Y {float(self.flow_result['10y_score']):+.3f} | "
                 f"상대 {float(self.flow_result['relative_score']):+.3f} | {self.flow_result['state']}")
 
@@ -449,6 +467,13 @@ class Dashboard(tk.Tk):
 
     def _decision_text(self) -> str:
         rv = self.settings.rv
+        detail=getattr(self.signal_result,"stability",None)
+        if detail is not None:
+            phase=detail["phase"]
+            if phase=="active":
+                valid="진입 관찰창 유효" if detail["entry_allowed"] else "신규 진입 보류"
+                return f"{detail['text']} | {valid} | 연구용"
+            return f"{detail['text']} | {detail['source_quality']}"
         fast, core = self.fast_result, self.core_result
         if not fast or int(fast["samples"]) < rv.fast_event_window:
             samples = 0 if not fast else int(fast["samples"])
@@ -467,6 +492,166 @@ class Dashboard(tk.Tk):
             return f"{name}: 준비 중 {samples}/{required} {unit} | level {float(result['latest_rv_level']):+.4f}"
         return (f"{name}: level {float(result['latest_rv_level']):+.4f} | 평균 {float(result['level_mean']):+.4f} "
                 f"| z-score {float(result['zscore']):+.3f} | 표본 {samples}")
+
+    def _curve_context(self, row, face):
+        if not 0 <= (datetime.now(timezone.utc)-basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
+            raise ValueError("수집 시각 지연")
+        master=live_master(row["timestamp_utc"],DATA_DIR/"benchmark_status.json")
+        bundles=latest_bundles(DATA_DIR/"basis_hedge_cash.jsonl",cutoff=row["timestamp_utc"])
+        snapshots={}; models={}; results={}
+        for tenor in ("3y","10y"):
+            contract=str(row.get(tenor+"_contract","")).strip()
+            try:
+                snap=bind_future(bundles[contract],row,master)
+                r=evaluate_single_bonds(snap,master,face_eok=face)
+                models[tenor]=analyze_curve(snap,master,r)
+                snapshots[contract]=snap;results[tenor]=r
+            except (ValueError,KeyError,TypeError,OverflowError): continue
+        return master,snapshots,models,results
+
+    def _curve_plan(self, row):
+        face=float(self.hedge_face_eok.get())
+        master,snapshots,models,results=self._curve_context(row,face)
+        tenor=self.curve_tenor.get();code=resolve_code(master,self.curve_bond.get(),basis_dt(row["timestamp_utc"]).astimezone(timezone(timedelta(hours=9))).date())
+        model=models[tenor]; result=results[tenor]; risk=model["rows"][code]
+        bond=next(b for b in result["rows"] if b["code"]==code and b["status"]=="ok")
+        contract=model["contract"]
+        single={contract:bond["contracts_integer"]}
+        plan=single;res=risk["residual"];dual=None
+        if all(t in models for t in ("3y","10y")):
+            contracts=[models[t]["contract"] for t in ("3y","10y")]
+            if len({snapshots[c]["spot_settlement"] for c in contracts})==1:
+                vec=[models[t]["future_vector"] for t in ("3y","10y")]
+                cap=math.ceil(2*bond["cash_bpv_total"]/min(sum(v) for v in vec))+2
+                if cap<=2000:
+                    dual=optimize_curve(risk["cash_vector"],vec,max_contracts=cap)
+                    if self.curve_mode.get()=="dual":
+                        plan=dict(zip(contracts,dual["quantities"]));res=dual["residual"]
+        if self.curve_mode.get()=="dual" and dual is None:raise ValueError("3Y/10Y 동시 호가·모형 필요")
+        return master,snapshots,models,contract,code,face,bond,risk,plan,res,dual
+
+    def _render_curve_hedge(self,row,fresh):
+        if not hasattr(self,"curve_detail"):return
+        if not fresh:
+            self.curve_detail.config(text="최신 호가 대기 — 주문 티켓 차단");return
+        try:
+            _,_,models,contract,code,face,bond,risk,plan,res,dual=Dashboard._curve_plan(self,row)
+            def fmt(x):return "미판정" if x is None else f"{x:+.2f}bp"
+            direction=-1 if self.curve_side.get()=="sell_cash" else 1
+            risk_now=risk_measure([direction*x for x in res])
+            lines=[f"{code} × {contract} | {face:g}억 | 단일 {bond['contracts_integer']}계약",
+                   f"원시 금리차 {fmt(risk['raw_gap_bp'])} | 커브 단차 {fmt(risk['curve_gap_bp'])} | 보정 {fmt(risk['curve_adjusted_spot_gap_bp'])}",
+                   f"매입 RP 반영 선도차 {fmt(risk['forward_gap_bp'])} | 커브 보정 선도차 {fmt(risk['curve_adjusted_forward_gap_bp'])}",
+                   "헤지안: "+" / ".join(f"{c} {q}계약" for c,q in plan.items()),
+                   "잔여 키레이트 BPV (원/bp): "+" | ".join(f"{k:g}Y {direction*v:+,.0f}" for k,v in zip(KEYS,res)),
+                   f"평행잔여 {risk_now['parallel_bpv']:+,.0f} | 구간절대합 {risk_now['gross_key_bpv']:,.0f}원/bp",
+                   f"스트레스 P/L: 평행+10bp {risk_now['stress_parallel10']:+,.0f} | 기울기 {risk_now['stress_steepener5']:+,.0f} | 곡률 {risk_now['stress_butterfly5']:+,.0f}원",
+                   f"위험모형: {models[self.curve_tenor.get()]['future_method']} (proxy)"]
+            if dual is not None:lines.append(f"비교: 단일 구간절대합 {risk['gross_key_bpv']:,.0f} → 3Y/10Y {dual['quantities'][0]}/{dual['quantities'][1]}계약, {dual['gross_key_bpv']:,.0f}원/bp (L2 최적화)")
+            self.curve_detail.config(text="\n".join(lines))
+        except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+            self.curve_detail.config(text=f"커브/티켓 미판정: {exc}")
+
+    def _save_hedge_ticket(self):
+        try:
+            if self.pending_rows or not self.latest_row:raise ValueError("최신 데이터 대기")
+            limits=json.loads((DATA_DIR/"order_limits.json").read_text(encoding="utf-8"))
+            pre,_,_,precontract,precode,preface,_,_,preplan,_,_=Dashboard._curve_plan(self,self.latest_row)
+            preside=self.curve_side.get()
+            if pre.get("benchmark_mode")!="auto_active":raise ValueError("자동 지표물 갱신 미확인")
+            summary=f"{precode} {preface:g}억 {preside} / "+", ".join(f"{c}: {q}계약" for c,q in preplan.items())
+            if not messagebox.askyesno("주문 티켓",summary+"\n실제 주문을 전송하지 않습니다. 재검증 후 수동 검토용 티켓을 저장하시겠습니까?",parent=self):return
+            master,snaps,_,contract,code,face,_,_,plan,res,_=Dashboard._curve_plan(self,self.latest_row)
+            if master.get("benchmark_mode")!="auto_active" or (master.get("benchmark_version"),contract,code,face,plan,self.curve_side.get())!=(pre.get("benchmark_version"),precontract,precode,preface,preplan,preside):
+                raise ValueError("지표물/계약/수량 변경 — 새 티켓을 다시 확인하세요")
+            ticket=build_ticket(snaps,master,contract,code,face,plan,res,self.curve_side.get(),datetime.now(timezone.utc).isoformat(),limits)
+            ticket["benchmark_version"]=master.get("benchmark_version")
+            folder=DATA_DIR/"manual_order_drafts";folder.mkdir(parents=True,exist_ok=True)
+            path=folder/(ticket["ticket_id"]+".json")
+            with path.open("x",encoding="utf-8") as f:json.dump(ticket,f,ensure_ascii=False,indent=2,allow_nan=False)
+            messagebox.showinfo("수동 검토용 티켓",f"저장: {path.name}\n미전송 · 재호가 및 주문 확인 필수",parent=self)
+        except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+            messagebox.showwarning("티켓 차단",str(exc),parent=self)
+
+    def _render_single_hedge(self, row, fresh):
+        if not hasattr(self, "single_hedge"):
+            return
+        if not fresh:
+            self.single_hedge.config(text="선물 데이터 지연/미연결 — BPV 미판정")
+            return
+        try:
+            if not 0 <= (datetime.now(timezone.utc) - basis_dt(row["timestamp_utc"])).total_seconds() <= 3:
+                raise ValueError("수집 시각 지연")
+            face = float(self.hedge_face_eok.get())
+            master = live_master(row["timestamp_utc"],DATA_DIR/"benchmark_status.json")
+            bundles = latest_bundles(DATA_DIR / "basis_hedge_cash.jsonl", cutoff=row["timestamp_utc"])
+            bm=benchmark_codes(master,basis_dt(row["timestamp_utc"]).astimezone(timezone(timedelta(hours=9))).date())
+            lines = ["지표물 "+master.get("benchmark_mode","manual")+" | "+" / ".join(f"{k.upper()} {v}" for k,v in bm.items())]
+            if master.get("benchmark_reason"):lines.append(master["benchmark_reason"])
+            for tenor in ("3y", "10y"):
+                contract = str(row.get(tenor + "_contract", "")).strip()
+                try:
+                    merged = bind_future(bundles[contract], row, master)
+                    result = evaluate_single_bonds(merged, master, face_eok=face)
+                    lines.append(f"{contract} | 선물 BPV {result['future_bpv_per_contract']:,.0f}원/bp/계약 | 현물 {face:g}억")
+                    for b in result["rows"]:
+                        if b["status"] != "ok":
+                            lines.append(f"  {b['code']} | 호가 미판정")
+                            continue
+                        lines.append(f"  {b['code']} | YTM {b['yield_pct']:.3f}% | BPV {b['cash_bpv_per_eok']:,.0f}원/bp/억 | "
+                                     f"{b['contracts_per_eok']:.4f}계약/억")
+                        lines.append(f"     {face:g}억: 이론 {b['contracts_exact']:.3f} → 정수 {b['contracts_integer']}계약 | "
+                                     f"잔여 {b['residual_bpv_krw']:+,.0f}원/bp")
+                except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                    lines.append(f"{tenor.upper()} | 미판정: {exc}")
+            self.single_hedge.config(text="\n".join(lines))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.single_hedge.config(text=f"개별 BPV 미연결/입력 오류: {exc}")
+
+    def _render_basket_basis(self, row, fresh):
+        # Heavy cash/RP calculations are only needed when this page is visible.
+        # Every stale path still clears the previous display.
+        if fresh and hasattr(self,"notebook") and hasattr(self,"curve_bond"):
+            if self.notebook.index(self.notebook.select())!=4:return
+            signature=(row["timestamp_utc"],self.hedge_face_eok.get(),self.curve_bond.get(),
+                       self.curve_tenor.get(),self.curve_mode.get(),self.curve_side.get(),
+                       int(datetime.now(timezone.utc).timestamp()))
+            if getattr(self,"_basis_render_signature",None)==signature:return
+            self._basis_render_signature=signature
+        else:
+            self._basis_render_signature=None
+        Dashboard._render_single_hedge(self, row, fresh)
+        Dashboard._render_curve_hedge(self, row, fresh)
+        if not hasattr(self, "basket_basis"):
+            return
+        if not fresh:
+            self.basket_basis.config(text="선물 데이터 지연/미연결 — 차익 후보 차단")
+            return
+        try:
+            master = load_master()
+            config = json.loads((DATA_DIR / "basis_config.json").read_text(encoding="utf-8"))
+            bundles = latest_bundles(DATA_DIR / "basis_cash.jsonl", cutoff=row["timestamp_utc"])
+            lines = []
+            for tenor in ("3y", "10y"):
+                contract = str(row.get(tenor + "_contract", "")).strip()
+                try:
+                    cash = bundles[contract]
+                    merged = bind_future(cash, row, master)
+                    # Source timestamp check against actual current time as well.
+                    if (datetime.now(timezone.utc) - basis_dt(row["timestamp_utc"])).total_seconds() > 3:
+                        raise ValueError("수집 시각 지연")
+                    result = evaluate(merged, master, cost_ticks=config["cost_ticks"],
+                                      reserve_ticks=config["reserve_ticks"])
+                    lines.append(f"{contract} | 모형 {result['fair']:.4f} | 매도/매수 환산 {result['lower']:.4f} / {result['upper']:.4f}")
+                    lines.append(f"  바스켓 가정 선물매도 괴리 {result['short_edge_ticks']:+.2f}틱 ({result['short_capacity']}계약) / "
+                                 f"바스켓 가정 선물매수 괴리 {result['long_edge_ticks']:+.2f}틱 ({result['long_capacity']}계약)")
+                    lines.extend(f"  {b['code']} RP {b['repo_pct']:.3f}% | 헤지액면 {b['hedge_face']:,.0f}원/계약"
+                                 for b in result["detail"])
+                except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                    lines.append(f"{tenor.upper()} | 미판정: {exc}")
+            self.basket_basis.config(text="\n".join(lines))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.basket_basis.config(text=f"바스켓/RP 데이터 미연결 또는 오류: {exc}")
 
     def refresh(self):
         try:
@@ -555,6 +740,14 @@ class Dashboard(tk.Tk):
                                                        rv.fast_event_window, "이벤트"))
                 self.core_rv.config(text=self._rv_text(f"주 RV (완료 {rv.core_minutes}분)", self.core_result,
                                                        rv.core_minutes, "분"))
+                if hasattr(self,"stable_detail"):
+                    d=getattr(self.signal_result,"stability",None)
+                    if not fresh or not d:self.stable_detail.config(text="데이터 대기 / 시간창 미사용")
+                    elif d["state"]:
+                        self.stable_detail.config(text=f"목표 RV {d['target']:.4f} | 중단 RV {d['stop']:.4f} | "
+                                                  f"목표까지 비용 차감 거리 {d['net_target_distance']:+.4f}pt\n"
+                                                  f"상태 시작 {d['activated_at']} | {d['source_quality']} | 실제 포지션 아님")
+                    else:self.stable_detail.config(text=f"{d['text']} | 완료 구간 {d['completed_buckets']}/{d['required_buckets']} | {d['source_quality']}")
                 self.decision.config(text=self._decision_text() if fresh else "데이터 준비/지연: 현재 신호 사용 금지",
                                      fg=ACCENT if fresh else WARN)
                 self.flow.config(text=self._flow_text())
@@ -567,6 +760,7 @@ class Dashboard(tk.Tk):
                 self.curve_position.config(text=curve_position)
                 self.curve_trend.config(text=curve_trend)
                 self._render_overview(row, fresh)
+                Dashboard._render_basket_basis(self, row, fresh)
                 if not fresh and not self.pending_rows:
                     self.flow.config(text="호가잔량 압력: 최신 데이터 대기")
                     self.basis.config(text="수동 적정가 비교: 최신 데이터 대기")
@@ -610,6 +804,8 @@ class Dashboard(tk.Tk):
         self.curve_position.config(text="현물 RTD 데이터 대기")
         self.curve_trend.config(text="5·15분 변화: 기준 데이터 대기")
         self._render_overview(None, False)
+        if hasattr(self,"stable_detail"):self.stable_detail.config(text="유효 데이터 대기")
+        Dashboard._render_basket_basis(self, None, False)
 
 
 class AlertEditor(tk.Toplevel):
@@ -708,3 +904,4 @@ class AlertEditor(tk.Toplevel):
         self.destroy()
 
 if __name__ == "__main__": Dashboard().mainloop()
+

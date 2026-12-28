@@ -61,6 +61,47 @@ class DataSettings:
 
 
 @dataclass(frozen=True)
+class StabilitySettings:
+    enabled: bool = False  # legacy files remain reproducible; project settings opt in
+    decision_seconds: int = 5
+    smooth_seconds: int = 30
+    fast_reference_seconds: int = 300
+    entry_confirm_seconds: int = 30
+    exit_confirm_seconds: int = 15
+    min_hold_seconds: int = 90
+    max_hold_seconds: int = 600
+    cooldown_seconds: int = 120
+    entry_valid_seconds: int = 15
+    fast_entry_z: float = 1.0
+    stop_sigma: float = 1.0
+    require_verified_book: bool = False
+    alert_min_confirmation_seconds: int = 10
+    alert_min_cooldown_seconds: int = 120
+
+    def __post_init__(self):
+        if not isinstance(self.enabled,bool) or not isinstance(self.require_verified_book,bool):
+            raise ValueError("stability flags must be boolean")
+        for key in ("decision_seconds","smooth_seconds","fast_reference_seconds","entry_confirm_seconds",
+                    "exit_confirm_seconds","min_hold_seconds","max_hold_seconds","cooldown_seconds","entry_valid_seconds",
+                    "alert_min_confirmation_seconds","alert_min_cooldown_seconds"):
+            v=getattr(self,key)
+            if isinstance(v,bool) or not isinstance(v,int) or not 1<=v<=86400:
+                raise ValueError(f"stability.{key} must be an integer in 1..86400")
+        if self.smooth_seconds%self.decision_seconds or self.fast_reference_seconds%self.decision_seconds:
+            raise ValueError("stability smoothing/reference must be divisible by decision interval")
+        if self.fast_reference_seconds<2*self.decision_seconds or self.smooth_seconds<2*self.decision_seconds:
+            raise ValueError("stability requires at least 2 buckets per window")
+        if self.fast_reference_seconds<self.smooth_seconds or self.min_hold_seconds>=self.max_hold_seconds:
+            raise ValueError("invalid stability window ordering")
+        if self.entry_valid_seconds>self.min_hold_seconds:
+            raise ValueError("entry window must not exceed minimum hold")
+        for key in ("fast_entry_z","stop_sigma"):
+            v=getattr(self,key)
+            if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0:
+                raise ValueError(f"stability.{key} must be positive")
+
+
+@dataclass(frozen=True)
 class AppSettings:
     rv: RVSettings = RVSettings()
     risk: RiskSettings = RiskSettings()
@@ -68,6 +109,7 @@ class AppSettings:
     basis: BasisSettings = BasisSettings()
     execution: ExecutionSettings = ExecutionSettings()
     data: DataSettings = DataSettings()
+    stability: StabilitySettings = StabilitySettings()
 
 
 def _positive(value: object, label: str) -> float:
@@ -98,7 +140,7 @@ def load_settings(path: Path) -> AppSettings:
         raise FileNotFoundError(f"Settings file not found: {path}")
     raw = json.loads(path.read_text(encoding="utf-8"))
     sections = {"rv": RVSettings, "risk": RiskSettings, "flow": FlowSettings,
-                "basis": BasisSettings, "execution": ExecutionSettings, "data": DataSettings}
+                "basis": BasisSettings, "execution": ExecutionSettings, "data": DataSettings, "stability": StabilitySettings}
     if not isinstance(raw, dict) or set(raw) - set(sections):
         raise ValueError("Settings must be an object with known section names")
     for name, cls in sections.items():
@@ -186,7 +228,8 @@ def load_settings(path: Path) -> AppSettings:
     data_raw = raw.get("data", {})
     data = DataSettings(**{field.name: _positive(data_raw.get(field.name, field.default), f"data.{field.name}")
                            for field in fields(DataSettings)})
-    return AppSettings(rv=rv, risk=risk, flow=flow, basis=basis, execution=execution, data=data)
+    return AppSettings(rv=rv, risk=risk, flow=flow, basis=basis, execution=execution, data=data,
+                       stability=StabilitySettings(**raw.get("stability", {})))
 
 
 def dv01_package(settings: RiskSettings) -> dict[str, float | int] | None:
@@ -209,3 +252,4 @@ def effective_beta(settings: AppSettings) -> float:
     if package is None:
         return settings.rv.beta
     return float(package["exact_3y"]) / int(package["contracts_10y"])
+
